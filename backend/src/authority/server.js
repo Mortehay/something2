@@ -32,6 +32,7 @@ const { fetchVillages } = require('../services/villages');
 const { fetchWaypoints, activateWaypoint, waypointTileKey } = require('../services/waypoints');
 const teleportCast = require('./teleportCast.js');
 const { BuffCarrier, importBuffs } = require('./skillBalance.js');
+const vitalsStore = require('./vitalsStore');
 // Forms and long buffs follow a character from world to world (a location change is a fresh join).
 const carriedBuffs = new BuffCarrier();
 const bossGate = require('../services/bossGate.js');
@@ -83,7 +84,8 @@ const OWE_REWARD_AGAIN_SQL = `UPDATE character_quests SET reward_item_pending = 
  WHERE character_id = $1 AND quest_id = $2`;
 // How long a server-issued arrival (travel, doorway, portal, admin teleport) waits for its rejoin. A client
 // that ignores the `transition` frame must not keep it as a recall. A death relocation does not expire.
-const ARRIVAL_TTL_MS = 60 * 1000;
+// Long enough for a slow load or a retried join, which would otherwise be refused "you cannot travel there".
+const ARRIVAL_TTL_MS = 5 * 60 * 1000;
 // How long hp/mana/stamina (and a pending death) are remembered after a disconnect: reconnecting is not a heal.
 const VITALS_MEMORY_MS = 10 * 60 * 1000;
 // Ground item ids players dropped, per world: taking one back is not "collecting" for a quest.
@@ -766,20 +768,40 @@ function attachAuthority(httpServer, pool, opts = {}) {
     return a;
   };
   // characterId -> the pools the character left with. A full pool is not recorded, so it comes back full.
+  // Mirrored to character_vitals (vitalsStore.js) so the window survives a server restart.
   const vitalsMemory = new Map();
+  // characterId -> the tail of its database operations, so a save and the delete that consumes it
+  // cannot overtake each other. A failure is logged and the memory copy still serves.
+  const vitalsWrites = new Map();
+  const queueVitals = (characterId, op) => {
+    const next = (vitalsWrites.get(characterId) || Promise.resolve())
+      .then(op)
+      .catch((e) => { console.error('character vitals:', e.message); return null; });
+    vitalsWrites.set(characterId, next);
+    next.then(() => { if (vitalsWrites.get(characterId) === next) vitalsWrites.delete(characterId); });
+    return next;
+  };
   const vitalsMemoryMs = opts.vitalsMemoryMs ?? VITALS_MEMORY_MS;
   const rememberVitals = (p) => {
     if (!p || p.characterId == null) return;
     const v = { at: Date.now() };
     if (p.hp <= 0 || p._owedDeath) v.dead = true;
-    else if (p.hp < p.maxHp) v.hp = p.hp;
+    // The fraction too: max hp may be raised by a buff or a shape that is only put back after the join.
+    else if (p.hp < p.maxHp) { v.hp = p.hp; v.hpFraction = p.hp / p.maxHp; }
     if (p.mana < p.maxMana) v.mana = p.mana;
     if (p.stamina < p.maxStamina) v.stamina = p.stamina;
     vitalsMemory.set(p.characterId, v);
+    queueVitals(p.characterId, () => vitalsStore.saveVitals(pool, p.characterId, v));
   };
-  const takeVitals = (characterId) => {
-    const v = vitalsMemory.get(characterId);
+  // What the database holds, only when this process has nothing of its own (it restarted).
+  const readStoredVitals = (characterId) => (vitalsMemory.has(characterId)
+    ? null
+    : queueVitals(characterId, () => vitalsStore.loadVitals(pool, characterId)));
+  // Consumes both copies. `stored` is what readStoredVitals returned earlier in the same join.
+  const takeVitals = (characterId, stored = null) => {
+    const v = vitalsMemory.get(characterId) || stored;
     vitalsMemory.delete(characterId);
+    if (v) queueVitals(characterId, () => vitalsStore.deleteVitals(pool, characterId));
     return v && Date.now() - v.at < vitalsMemoryMs ? v : null;
   };
   // userId -> ops running right now, whichever socket queued them. A join waits for them.
@@ -1780,6 +1802,19 @@ function attachAuthority(httpServer, pool, opts = {}) {
       .catch((e) => { p._bindDirty = true; console.error('upsertBind', e); });
   }
 
+  // The "a player dropped this" markers of a chunk's ground items, back from the database
+  // (world_items.player_dropped), so a restart does not turn a dropped item into a found one.
+  function rememberPlayerDrops(entry, rows) {
+    for (const row of rows) {
+      if (row.player_dropped !== true) continue;
+      if (!entry.playerDrops) entry.playerDrops = new Set();
+      entry.playerDrops.add(row.id);
+      if (entry.playerDrops.size > (entry.playerDropsMax || PLAYER_DROPS_MAX)) {
+        entry.playerDrops.delete(entry.playerDrops.values().next().value);
+      }
+    }
+  }
+
   // Materialize + load a chunk's creatures into the sim. Creature placement
   // itself no longer happens here (SOMET-246): bounded worlds have their
   // creatures written to world_creatures once, at world-creation/re-roll
@@ -1889,10 +1924,11 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // lose a field -- it makes a foxy drop lose its glow the moment the
         // player walks a chunk away and comes back, which reads as a render
         // flicker rather than as a missing column.
-        `SELECT id, item_type_id, x, y, expires_at, rarity, item_level, affixes FROM world_items
+        `SELECT id, item_type_id, x, y, expires_at, rarity, item_level, affixes, player_dropped FROM world_items
          WHERE world_id = $1 AND x >= $2 AND x < $3 AND y >= $4 AND y < $5 AND expires_at > now()`,
         [entry.worldId, cx * span, cx * span + span, cy * span, cy * span + span],
       );
+      rememberPlayerDrops(entry, itemRows.rows);
       entry.world.groundItems.add(itemRows.rows);
       entry.loadedChunks.add(chunkKey);
     } catch (err) {
@@ -2299,6 +2335,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
         return;
       }
 
+      let buffsRestored = false;
       try {
         // entry.worldId, not msg.world_id: loadWorld canonicalizes the id
         // (F-014), and pendingArrivals (set from entry.links, itself built
@@ -2370,6 +2407,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
             // is then a no-op on an already-clean bind.
             flushBind(prevP, Date.now(), true);
             rememberVitals(prevP);
+            carriedBuffs.stash(prev.characterId, prevP, prevEntry.world.now);
           }
           // The kicked player object stays in its world until it is replaced; it must not keep looting.
           if (prevP) prevP.autoLoot = false;
@@ -2461,6 +2499,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // bookkeeping write must not fail a join that is already authorized.
         await persist(entry.worldId, character.id, spawn)
           .catch((e) => console.error('persist (join)', e));
+        const storedVitals = await readStoredVitals(character.id);
         if (sessionsByUser.get(ws.userId) !== ws || entry.sockets.get(ws.userId) !== ws || ws.readyState !== ws.OPEN) {
           if (entry.sockets.get(ws.userId) === ws) entry.sockets.delete(ws.userId);
           return;
@@ -2476,8 +2515,11 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // Pools carried over from the last disconnect (or from the session this join replaces, whose
         // player may still be standing in this world).
         const replaced = entry.world.getPlayer(ws.userId);
-        if (replaced && replaced.characterId === character.id) rememberVitals(replaced);
-        const left = takeVitals(character.id);
+        if (replaced && replaced.characterId === character.id) {
+          rememberVitals(replaced);
+          carriedBuffs.stash(character.id, replaced, entry.world.now);
+        }
+        const left = takeVitals(character.id, storedVitals);
         if (left) {
           spawn.hp = left.dead ? 1 : left.hp;
           spawn.mana = left.mana;
@@ -2491,6 +2533,21 @@ function attachAuthority(httpServer, pool, opts = {}) {
         );
         // Marked at once, so leaving again before the join finishes cannot shed the owed death.
         if (left && left.dead) entry.world.getPlayer(ws.userId)._owedDeath = true;
+        // Buffs and forms the character had when it left the previous world (or dropped a moment ago).
+        // Put back here, before anything is awaited: addPlayer clamped the carried hp to the UNBUFFED
+        // max, and putting a bear form on top of that would scale it up. The fraction it left with is
+        // applied to the buffed max, so crossing a world or rejoining heals nothing.
+        {
+          const p = entry.world.getPlayer(ws.userId);
+          importBuffs(p, carriedBuffs.take(ws.characterId), entry.world.now);
+          buffsRestored = true;
+          if (left && !left.dead && left.hpFraction > 0) {
+            const hp = left.hpFraction * p.maxHp;
+            const whole = Math.abs(hp - Math.round(hp)) < 1e-4 ? Math.round(hp) : hp;
+            p.hp = Math.min(p.maxHp, Math.max(1, whole));
+            spawn.hp = p.hp;
+          }
+        }
         // Amber Stance: no teleport-cast cancel is needed here. addPlayer builds a
         // FRESH player object, so no cast can survive an arrival; the respawn
         // path (onPlayerDeath) is the one that cancels.
@@ -2759,8 +2816,6 @@ function attachAuthority(httpServer, pool, opts = {}) {
         });
         // Victor's Boon follows the account, not the world: someone who earned it and
         // was elsewhere (or offline) when the boss fell gets what is left of it here.
-        // Buffs and forms the character had when it left the previous world (or dropped a moment ago).
-        importBuffs(entry.world.getPlayer(ws.userId), carriedBuffs.take(ws.characterId), entry.world.now);
         worldBossManager.applyBoon(entry.world.getPlayer(ws.userId), entry.world.now);
         // Fog of war (SOMET-263). Fire-and-forget: a failed bookkeeping write
         // must never break a join. Call site 1 of 2 -- the other is the
@@ -2775,6 +2830,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
         }
       } catch (err) {
         console.error('join failed:', err);
+        // The buffs were already taken out of the carrier: keep them for the retry.
+        if (buffsRestored) carriedBuffs.stash(ws.characterId, entry.world.getPlayer(ws.userId), entry.world.now);
         if (entry.sockets.get(ws.userId) === ws) entry.sockets.delete(ws.userId);
         if (sessionsByUser.get(ws.userId) === ws) sessionsByUser.delete(ws.userId);
         send(ws, { type: 'error', message: 'join failed' });
@@ -2956,8 +3013,11 @@ function attachAuthority(httpServer, pool, opts = {}) {
     },
 
     castSkill(ws, msg) {
+      // EVERY refused cast is answered: the client started its own cooldown on input and has to
+      // undo it. `error` is the human message and is only there for the reasons that have one.
+      const refused = (reason, error) => send(ws, { type: 'skillRefused', skillId: msg.skillId, reason, error });
       const entry = worlds.get(ws.worldId);
-      if (!entry) return;
+      if (!entry) { refused('not_joined'); return; }
       const { ok, kills, synergy, reason, error } = entry.world.castSkill(
         ws.userId,
         msg.skillId,
@@ -2966,12 +3026,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
         finiteOr(msg.ax, 0),
         finiteOr(msg.ay, 0)
       );
-      // The refusals a player can act on are told to them; cooldown / resource
-      // refusals stay silent (the client already shows those, and a held button
-      // would flood the socket).
-      if (!ok && error && ['form', 'form_spell', 'requirements_unmet', 'weapon_mismatch', 'amber'].includes(reason)) {
-        send(ws, { type: 'skillRefused', skillId: msg.skillId, reason, error });
-      }
+      if (!ok) refused(reason || 'refused', error);
       // A synergy or a chain link earned by this cast.
       if (ok && synergy) send(ws, { type: 'synergy', skillId: msg.skillId, ...synergy });
       if (ok && ws.characterId != null) {
@@ -4212,6 +4267,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
       const p = entry.world.getPlayer(ws.userId);
       if (p) {
         rememberVitals(p); // before the awaits: a quick rejoin must already find them
+        carriedBuffs.stash(ws.characterId, p, entry.world.now);
         try { await persist(ws.worldId, ws.characterId, p); } catch { /* best-effort */ }
         // SOMET-294: a bind still sitting inside the write floor when the
         // socket goes must not be lost -- forced, because "the player is
@@ -4239,7 +4295,6 @@ function attachAuthority(httpServer, pool, opts = {}) {
       // genuine last one, and the leak this teardown prevents (an orphaned
       // player plus a world that is never evicted) would reopen wholesale.
       if (entry.sockets.get(ws.userId) !== ws) return;
-      carriedBuffs.stash(ws.characterId, entry.world.getPlayer(ws.userId), entry.world.now);
       entry.world.removePlayer(ws.userId);
       entry.sockets.delete(ws.userId);
       if (entry.world.isEmpty()) {
@@ -5272,6 +5327,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
             const p = entry.world.getPlayer(userId);
             if (!p) continue;
             stats.players += 1;
+            rememberVitals(p); // the pools must come back after the restart
             playerWrites.push((async () => {
               await persist(worldId, p.characterId, p);
               await flushBind(p, Date.now(), true);
@@ -5279,6 +5335,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
           }
         }
         tally(await Promise.allSettled(playerWrites));
+        await Promise.allSettled([...vitalsWrites.values()]);
         stats.worlds = worlds.size;
         tally(await Promise.allSettled([...worlds.values()].map((entry) => flushAndPrune(entry))));
         try { await gameStats.flush(); } catch { stats.failed += 1; }
@@ -5327,6 +5384,7 @@ module.exports = {
   // drift SOMET-249 already shipped once between this query and
   // loadCreatureTypes's separate one in creatures.js.
   CREATURE_JOINED_SELECT,
+  ARRIVAL_TTL_MS,
   // Stash internals, exported for unit test only. Not part of the module's API.
   __test: { pushAttacks, drainAttacks, MAX_PENDING_ATTACKS, pushSfx, drainSfx },
 };

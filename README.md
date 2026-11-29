@@ -120,7 +120,12 @@ Database and migrations:
 make db-shell        # psql into game_db
 make migrate-up      # apply pending migrations
 make migrate-status  # what has actually run
+make db-backup       # dump the dev database to backups/game_db-<time>.dump
+make db-restore FILE=backups/game_db-<time>.dump   # replace it (asks for 'yes')
 ```
+
+`backups/` is gitignored: a dump holds accounts and password hashes. A restore loads into a
+scratch database first and swaps it in only if that worked; restart the backend afterwards.
 
 Full command reference: [.ai/commands.md](.ai/commands.md).
 

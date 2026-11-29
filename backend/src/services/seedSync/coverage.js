@@ -56,6 +56,7 @@ const EXCLUDED = {
   character_counters: 'player achievement counters',
   character_achievements: 'player unlocked achievements',
   character_summons: 'player runtime summons',
+  character_vitals: 'player runtime hp/mana/stamina carried over a reconnect',
   character_visited_worlds: 'player exploration state',
   character_waypoints: 'player unlocked waypoints',
   player_binds: 'player hotbar bindings',

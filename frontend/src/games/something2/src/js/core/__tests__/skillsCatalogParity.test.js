@@ -79,7 +79,8 @@ describe('the client catalog is generated from the server catalog', () => {
   it('skillsCatalog.generated.js is up to date with the server file', async () => {
     const { renderCatalog, loadServerSkills, OUT_FILE } = await import('../../../../../../../scripts/generate-skills-catalog.mjs');
     const fs = await import('node:fs');
-    expect(fs.readFileSync(OUT_FILE, 'utf8')).toBe(renderCatalog(loadServerSkills()));
+    // Line endings are git's business (a Windows checkout may hold CRLF); the content must match.
+    expect(fs.readFileSync(OUT_FILE, 'utf8').replace(/\r\n/g, '\n')).toBe(renderCatalog(loadServerSkills()));
   });
 
   it('no hand-written copy of the catalog is left in skillsData.js', async () => {

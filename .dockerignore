@@ -41,3 +41,6 @@ backend/run/
 .vscode
 .vite
 plane_backlog.json
+
+# Database dumps (make db-backup): they hold password hashes and must never enter an image.
+backups

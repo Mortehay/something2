@@ -958,6 +958,8 @@ async function dropItem(pool, entry, userId, characterId, itemId, { ttlMs = 1800
   // ORDER BY pia.idx inside the aggregate, not merely a stable-looking scan:
   // the affix ORDER is what claimItem reconstructs idx from, so an unordered
   // aggregate would reshuffle a player's affix indices on every drop.
+  // player_dropped = true is the same marker as entry.playerDrops below, kept on the row so it
+  // survives a restart (server.js rememberPlayerDrops).
   const r = await pool.query(
     `WITH d AS (DELETE FROM player_items WHERE id = $1 AND character_id = $2
                 RETURNING id, item_type_id, quantity, rarity, item_level, soulbound, enchant_level),
@@ -970,9 +972,10 @@ async function dropItem(pool, entry, userId, characterId, itemId, { ttlMs = 1800
                     GROUP BY d.id),
           eject AS (UPDATE stone_instances SET socketed_into_id = NULL FROM d WHERE stone_instances.socketed_into_id = $1)
      INSERT INTO world_items (world_id, item_type_id, x, y, expires_at, quantity,
-                              rarity, item_level, affixes, soulbound, enchant_level)
+                              rarity, item_level, affixes, soulbound, enchant_level, player_dropped)
      SELECT $3, d.item_type_id, $4, $5, now() + ($6::int * interval '1 millisecond'), d.quantity,
-            d.rarity, d.item_level, snap.affixes, d.soulbound, d.enchant_level
+            d.rarity, d.item_level, snap.affixes, d.soulbound, d.enchant_level,
+            true
        FROM d JOIN snap ON snap.id = d.id
      RETURNING id, item_type_id, x, y, expires_at, quantity, rarity, item_level, affixes, soulbound, enchant_level`,
     [itemId, characterId, entry.worldId, cx, cy, ttlMs],

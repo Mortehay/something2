@@ -1,5 +1,6 @@
-#!/usr/bin/env node
 // Generates the client's skill catalog from the server's.
+// (No shebang: it is run as `node scripts/...`, and a CRLF checkout of a shebang line is a
+// syntax error when the test suite imports this file.)
 //
 // WHY. The 300-skill catalog used to exist twice: backend/seeds/data/skills.js (the
 // authority -- it prices, gates and resolves every cast) and a hand-copied
@@ -50,7 +51,7 @@ export function loadServerSkills() {
 function main() {
   const text = renderCatalog(loadServerSkills());
   if (process.argv.includes('--check')) {
-    const current = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, 'utf8') : '';
+    const current = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
     if (current !== text) {
       console.error('skillsCatalog.generated.js is out of date -- run `npm run skills:generate`.');
       process.exitCode = 1;

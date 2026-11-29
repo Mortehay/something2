@@ -13,7 +13,15 @@ matches is drawn as before. A rule has:
   (any / all of a list).
 - **Action**: *Hide* (not drawn), *Show* (normal visibility, rule's style applied), *Emphasize*
   (name plate always shown, style applied).
-- **Style**: text colour, plate (background) colour, font size, light beam and its colour.
+- **Style**: text colour, plate (background) colour, font size, light beam and its colour, drop sound.
+
+## Drop sound
+
+`style.sound` is `null` (silent), `chime`, `bell` or `drum`. The sound plays once, when an item
+whose winning rule has one is first seen on the ground; hidden items are silent, and a repeated
+snapshot (or walking back to the item) does not replay it. Several drops within 400 ms make one
+sound. It is synthesised with WebAudio (no asset files) on the effects bus, so the effects / master
+volume and mute settings apply. The editor plays it when picked, and again with *Play*.
 
 Gold is not gear: a rule only matches it if it names the `currency` category, so "hide every normal
 item" never hides gold or stops it being collected.
@@ -40,5 +48,4 @@ any browser.
 | Editing operations | `frontend/.../core/lootFilterEditor.js` |
 | Window: layout + drawing / clicks + keys | `systems/lootFilterPanel.js` / `core/lootFilterUi.js` |
 | Drawing on the ground | `RenderSystem.drawGroundItem` |
-
-Not built yet: a drop sound per rule.
+| Drop sound | `frontend/.../core/lootDropSound.js` (when), `audio/castCues.js` (`drop-*` recipes) |

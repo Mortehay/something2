@@ -18,11 +18,13 @@
 //     typeIds    [3, 9]                             a specific base item, any of
 //     minLevel / maxLevel                           the item level, inclusive
 //     affixIds   [12, 40]  + affixMode 'any'|'all'  affix_types ids the item carries
-//   style (emphasize / show): textColor, bgColor (#rgb/#rrggbb/#rrggbbaa), fontSize px, beam, beamColor
+//   style (emphasize / show): textColor, bgColor (#rgb/#rrggbb/#rrggbbaa), fontSize px, beam, beamColor,
+//     sound (null or one of SOUNDS: the client plays it when a matching item drops)
 
 const ACTIONS = ['hide', 'show', 'emphasize'];
 const RARITIES = ['white', 'blue', 'yellow', 'foxy'];
 const AFFIX_MODES = ['any', 'all'];
+const SOUNDS = ['chime', 'bell', 'drum'];
 
 const MAX_PRESETS = 12;
 const MAX_RULES = 60;
@@ -101,6 +103,7 @@ function sanitizeStyle(raw) {
     fontSize,
     beam: s.beam === true,
     beamColor: cleanColor(s.beamColor),
+    sound: SOUNDS.includes(s.sound) ? s.sound : null,
   };
 }
 
@@ -211,6 +214,6 @@ function isHidden(rules, item, typeOf) {
 }
 
 module.exports = {
-  ACTIONS, RARITIES, AFFIX_MODES, MAX_PRESETS, MAX_RULES, FONT_MIN, FONT_MAX,
+  ACTIONS, RARITIES, AFFIX_MODES, SOUNDS, MAX_PRESETS, MAX_RULES, FONT_MIN, FONT_MAX,
   FilterError, defaultConfig, sanitizeConfig, activePreset, ruleMatches, evaluate, isHidden,
 };

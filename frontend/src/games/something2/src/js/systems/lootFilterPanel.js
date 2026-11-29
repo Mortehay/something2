@@ -12,6 +12,7 @@ import { t as tr } from "../i18n/i18n.js";
 import { activePreset, RARITIES } from "../core/lootFilter.js";
 import { PALETTE, DEFAULT_FONT, displayName } from "../core/lootFilterEditor.js";
 import { RARITY_COLORS } from "../core/rarityColors.js";
+import { DROP_SOUNDS } from "../core/lootDropSound.js";
 
 export const LF_W = 1040;
 export const LF_H = 620;
@@ -27,6 +28,7 @@ export const PICK_ROW_H = 24;
 export const CATEGORIES = ["weapon", "armor", "consumable", "stone", "currency"];
 export const ACTION_COLORS = { hide: "#ef4444", show: "#4ade80", emphasize: "#facc15" };
 const ACTION_LABELS = { hide: "Hide", show: "Show", emphasize: "Emphasize" };
+const SOUND_LABELS = { chime: "Chime", bell: "Bell", drum: "Drum" };
 
 const CHAR_W = 6.6; // 11px monospace advance, close enough to size a chip without a context
 
@@ -288,6 +290,22 @@ export function layoutLootFilterPanel(state = {}) {
     y += 30;
     label(tr("Beam colour"), y);
     swatchRow(y, "lfbeamcolor", s.beamColor, tr("auto"));
+    y += 30;
+
+    // Drop sound
+    label(tr("Drop sound"), y);
+    let ox = cx;
+    for (const sound of [null, ...DROP_SOUNDS]) {
+      const rect = { x: ox, y, w: 96, h: CHIP_H };
+      fields.push({ type: "chip", ...rect, text: sound ? tr(SOUND_LABELS[sound]) : tr("No sound"), selected: (s.sound || null) === sound, color: "#38bdf8" });
+      btn(hit, rect, { kind: "lfsound", sound });
+      ox += 102;
+    }
+    if (s.sound) {
+      const rect = { x: ox + 8, y, w: 110, h: CHIP_H };
+      fields.push({ type: "chip", ...rect, text: tr("▶ Play"), selected: false, color: "#94a3b8" });
+      btn(hit, rect, { kind: "lfsound-preview" });
+    }
     y += 34;
 
     // Preview

@@ -426,6 +426,8 @@ class World {
     this.weapons = weaponsById;
     this.defaultWeaponId = defaultWeaponId;
     this.projectiles = new ProjectileSim();
+    // A swing or an arc asks this before it touches somebody's summon or charmed pet.
+    this.creatures.friendlyPet = (attackerId, c) => this.friendlyPet(attackerId, c);
     // Party system: the server-wide PartyManager (set by server.js), or null in
     // a bare World. canHurtPlayer() is the ONE friendly-fire gate.
     this.parties = null;
@@ -1043,19 +1045,21 @@ class World {
     const killed = [];
     const alive = [];
     const dist = (c, t) => Math.hypot(c.x + CREATURE_SIZE / 2 - t.x, c.y + CREATURE_SIZE / 2 - t.y);
+    // A wall between the trap and a creature hides it, as from any other blast centre.
+    const sees = (c, t) => hasLineOfSight(this.map, t.x, t.y, c.x + CREATURE_SIZE / 2, c.y + CREATURE_SIZE / 2);
     for (const t of this.traps) {
       if (this.now >= t.expiresAt) continue;
       if (t.kind === 'tar') {
         // A tar pool slows everything standing in it until it dries.
         for (const c of this.creatures.all()) {
-          if (mayHit(c, t.ownerId) && dist(c, t) <= t.radius) {
+          if (this.mayHit(c, t.ownerId) && dist(c, t) <= t.radius && sees(c, t)) {
             applyEffect(c, CHILL, { durationMs: 600, magnitude: 0.25, sourceId: t.ownerId, now: this.now });
           }
         }
         alive.push(t);
         continue;
       }
-      const near = this.creatures.all().filter((c) => mayHit(c, t.ownerId) && dist(c, t) <= t.triggerRadius);
+      const near = this.creatures.all().filter((c) => this.mayHit(c, t.ownerId) && dist(c, t) <= t.triggerRadius && sees(c, t));
       if (near.length === 0) { alive.push(t); continue; }
       const owner = this.players.get(t.ownerId);
       // t.damage already carries level, attribute, element and skill level (castSkill).
@@ -1084,7 +1088,9 @@ class World {
     if (spec.trap) {
       const mine = this.traps.filter((t) => t.ownerId === p.userId);
       if (mine.length >= 3) this.traps.splice(this.traps.indexOf(mine[0]), 1);
-      const base = { ownerId: p.userId, x: targetX, y: targetY, kind: spec.trap, expiresAt: this.now + 60000 };
+      // A trap aimed into a wall lies on the near side of it, so it can see what walks up.
+      const at = this._openAim(p.x + p.width / 2, p.y + p.height / 2, targetX, targetY);
+      const base = { ownerId: p.userId, x: at.x, y: at.y, kind: spec.trap, expiresAt: this.now + 60000 };
       if (spec.trap === 'bear') Object.assign(base, { triggerRadius: 60, damage });
       else if (spec.trap === 'explosive') Object.assign(base, { triggerRadius: 60, radius: 130, damage });
       else Object.assign(base, { radius: 120, expiresAt: this.now + 12000 });
@@ -1094,7 +1100,8 @@ class World {
       const px = p.x + p.width / 2;
       const py = p.y + p.height / 2;
       for (const c of this.creatures.all()) {
-        if (mayHit(c, p.userId) && Math.hypot(c.x + CREATURE_SIZE / 2 - px, c.y + CREATURE_SIZE / 2 - py) <= spec.mark.radius) {
+        if (this.mayHit(c, p.userId) && Math.hypot(c.x + CREATURE_SIZE / 2 - px, c.y + CREATURE_SIZE / 2 - py) <= spec.mark.radius
+            && hasLineOfSight(this.map, px, py, c.x + CREATURE_SIZE / 2, c.y + CREATURE_SIZE / 2)) {
           applyEffect(c, MARKED, { durationMs: spec.mark.ms, magnitude: spec.mark.vuln, sourceId: p.userId, now: this.now });
         }
       }
@@ -1497,7 +1504,7 @@ class World {
       // as it was.
       const {
         hit: creatureTargets, blocked: blockedTargets,
-      } = this.creatures.meleeArcScan(cx, cy, nx, ny, reach, arc, pacifiedFrom ?? userId);
+      } = this.creatures.meleeArcScan(cx, cy, nx, ny, reach, arc, pacifiedFrom ?? userId, userId);
       // Slice C (SOMET-160): where each impact happened. Captured HERE, before
       // applyMeleeArc, for exactly the reason creatureTargets is -- a
       // one-shot kill removes the creature, and reading its position
@@ -2072,7 +2079,7 @@ class World {
       const hy = through ? (py + endY) / 2 : py;
       const swing = through ? TAU : arc;
       const arcExclude = pacifiedFrom ?? userId;
-      for (const id of this.creatures.meleeArcTargets(hx, hy, nx, ny, reach, swing, arcExclude)) {
+      for (const id of this.creatures.meleeArcTargets(hx, hy, nx, ny, reach, swing, arcExclude, userId)) {
         const c = this.creatures.get(id);
         if (c) struck.push(strike(c));
       }
@@ -2121,7 +2128,7 @@ class World {
         const maxRange = Math.max(120, Number(skill.range) || 440);
 
         for (const c of this.creatures.all()) {
-          if (!mayHit(c, userId, pacifiedFrom)) continue;
+          if (!this.mayHit(c, userId, pacifiedFrom)) continue;
           const cx = c.x + CREATURE_SIZE / 2;
           const cy = c.y + CREATURE_SIZE / 2;
           const tdx = cx - px;
@@ -2166,17 +2173,20 @@ class World {
         }, volleyHits, damage, element, skillHitStatuses, pacifiedFrom, fxc);
       } else {
         // Radial spells, Frost Nova / Cyclone (centered on caster px, py), Rain of Arrows, and targeted AoEs
-        const aoeCenterX = isCasterCentered ? px : targetX;
-        const aoeCenterY = isCasterCentered ? py : targetY;
+        // A blast aimed into a wall goes off on the near side of it: the centre is what the
+        // line of sight below is measured from.
+        const blast = isCasterCentered ? { x: px, y: py } : this._openAim(px, py, targetX, targetY);
+        const aoeCenterX = blast.x;
+        const aoeCenterY = blast.y;
         aoeCentre = { x: aoeCenterX, y: aoeCenterY };
 
         for (let h = 0; h < volleyHits; h++) {
           for (const c of this.creatures.all()) {
-            if (!mayHit(c, userId, pacifiedFrom)) continue;
+            if (!this.mayHit(c, userId, pacifiedFrom)) continue;
             const cx = c.x + CREATURE_SIZE / 2;
             const cy = c.y + CREATURE_SIZE / 2;
             const dist = Math.hypot(cx - aoeCenterX, cy - aoeCenterY);
-            if (dist <= aoeRadius) {
+            if (dist <= aoeRadius && hasLineOfSight(this.map, aoeCenterX, aoeCenterY, cx, cy)) {
               if (!struck.some((x) => x.id === c.id)) struck.push(strike(c));
               const hitDamage = damage * fxc.damageMult(c);
               dealtTotal += hitDamage;
@@ -2210,10 +2220,10 @@ class World {
         const running = p.buffs && p.buffs.get(skill.id);
         const aura = running && running.fx && running.fx.aura;
         // An aura's cast budget is spread over the seconds it burns.
-        if (aura) running.fx.aura = { ...aura, dmg: power(aura.element) / (running.durationMs / 1000) };
+        if (aura) running.fx.aura = { ...aura, dmg: (power(aura.element) * skillBalance.AURA_DAMAGE_SCALE) / (running.durationMs / 1000) };
         if (special) {
           const trapElement = special.trap === 'explosive' ? 'fire' : element;
-          this._castSpecial(p, special, targetX, targetY, special.trap ? Math.round(power(trapElement)) : 0);
+          this._castSpecial(p, special, targetX, targetY, special.trap ? Math.round(power(trapElement) * skillBalance.TRAP_DAMAGE_SCALE) : 0);
         }
       }
     }
@@ -2281,6 +2291,36 @@ class World {
     return attackerId != null && targetId != null && attackerId !== targetId;
   }
 
+  // Is `creature` a summon or charmed pet that `attackerId` must leave alone? Their own, and
+  // anybody's they are not hostile to: a party-mate's, any with PvP off, any inside a village.
+  // `fromVillage`: the shot was loosed from inside one.
+  friendlyPet(attackerId, creature, fromVillage = false) {
+    const owner = creature && creature.charmOwnerUserId;
+    if (owner == null || attackerId == null) return false;
+    if (String(owner) === String(attackerId)) return true;
+    if (!this.canHurtPlayer(attackerId, owner)) return true;
+    const attacker = this.players.get(attackerId);
+    return fromVillage || this.inVillage(creature) || !!(attacker && this.inVillage(attacker));
+  }
+
+  // May a skill or trap of `userId` touch this creature?
+  mayHit(creature, userId, pacifiedFrom = null) {
+    return mayHit(creature, userId, pacifiedFrom) && !this.friendlyPet(userId, creature);
+  }
+
+  // The aimed point, or the last open spot on the way to it when it lies inside terrain.
+  _openAim(fromX, fromY, x, y) {
+    const map = this.map;
+    if (!map || typeof map.isWalkable !== 'function' || map.isWalkable(x, y)) return { x, y };
+    const dist = Math.hypot(x - fromX, y - fromY);
+    for (let back = 8; back < dist; back += 8) {
+      const k = (dist - back) / dist;
+      const cx = fromX + (x - fromX) * k, cy = fromY + (y - fromY) * k;
+      if (map.isWalkable(cx, cy)) return { x: cx, y: cy };
+    }
+    return { x: fromX, y: fromY };
+  }
+
   // Damage every ENEMY player a skill reaches. `inRange(x, y, player)` is the
   // skill's own shape test on the victim's centre; (ox, oy) is where line of
   // sight is measured from. Skills used to damage creatures only, so a player's
@@ -2335,6 +2375,7 @@ class World {
       map: this.map,
       now: this.now,
       canHurtPlayer: (a, b) => this.canHurtPlayer(a, b),
+      friendlyPet: (a, c, fromVillage) => this.friendlyPet(a, c, fromVillage),
       inVillage: (player) => this.inVillage(player),
     });
   }

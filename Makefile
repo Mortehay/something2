@@ -6,6 +6,7 @@
         entities-generate entities-export entities-cutout entities-seed \
         entities-restyle-prompts art-describe audio-describe seed-structures \
         clear-maps list-maps list-specs reseed-map dev dev-stop dev-status \
+        db-backup db-restore \
         migrate-up migrate-status migrate-repair tunnel tunnel-stop tunnel-cf tunnel-cf-stop tunnel-prod tunnel-prod-stop verify-routing \
         pi-keygen pi-provision pi-deploy pi-up pi-down pi-restart pi-logs pi-status \
         pi-migrate-up pi-migrate-status pi-seed-catalogs pi-seed-map pi-reseed-map \
@@ -217,6 +218,31 @@ db-shell:
 
 redis-shell:
 	docker compose --project-directory . --env-file .env -f $(COMPOSE_FILE) exec redis redis-cli
+
+# --- Dev database backup / restore ------------------------------------------
+# pg_dump runs inside the db container, so its version always matches the server.
+# The dump goes to a .part file first: a failed run never leaves a file that looks usable.
+# backups/ is gitignored (the dumps hold accounts and password hashes).
+db-backup:
+	@mkdir -p backups
+	@out="backups/game_db-$$(date +%Y%m%d-%H%M%S).dump"; \
+	$(COMPOSE) exec -T db pg_dump -U user -d game_db -Fc > "$$out.part" \
+	  || { rm -f "$$out.part"; echo "backup failed (is the db container running?)" >&2; exit 1; }; \
+	mv "$$out.part" "$$out" && echo "wrote $$out"
+
+# Replaces the dev database with a db-backup file. Restores into a scratch database first and
+# swaps it in only when that succeeded, so a bad file leaves the current data alone.
+db-restore:
+	@[ -n "$(FILE)" ] || { echo "usage: make db-restore FILE=backups/<name>.dump"; ls backups/*.dump 2>/dev/null; exit 1; }
+	@[ -s "$(FILE)" ] || { echo "no such backup (or it is empty): $(FILE)"; exit 1; }
+	@echo "This REPLACES the dev database game_db with $(FILE). Everything in it now is lost."
+	@printf "Type 'yes' to confirm: "; read confirm; [ "$$confirm" = "yes" ] || { echo "Aborted."; exit 1; }
+	$(COMPOSE) exec -T db dropdb -U user --if-exists --force game_db_restore
+	$(COMPOSE) exec -T db createdb -U user game_db_restore
+	$(COMPOSE) exec -T db pg_restore -U user -d game_db_restore --exit-on-error < "$(FILE)"
+	$(COMPOSE) exec -T db dropdb -U user --force game_db
+	$(COMPOSE) exec -T db psql -U user -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE game_db_restore RENAME TO game_db"
+	@echo "restored. Restart the backend (it still holds the old world state and connections)."
 
 # --- Engine ----------------------------------------------------------------
 

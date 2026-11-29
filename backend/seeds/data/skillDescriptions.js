@@ -201,12 +201,14 @@ const BUFF_TEXT = {
   ccImmune: () => ['Immune to stuns and slows.', 'Імунітет до оглушення та сповільнення.'],
   curseImmune: () => ['Immune to burning and charm.', 'Імунітет до підпалу та підкорення.'],
   stealth: () => ['Monsters do not notice you; your first attack out of it is a critical hit.', 'Монстри вас не помічають; перша атака з прихованості завжди критична.'],
-  aura: (v) => [`Deals ${v.element} damage every second to enemies within ${v.radius} px; it grows with your level, attribute and skill level.`,
-    `Щосекунди завдає шкоди (${UK_ELEMENT[v.element] || v.element}) ворогам у радіусі ${v.radius} px; вона зростає з рівнем, характеристикою та рівнем уміння.`],
+  // "Half" is skillBalance.AURA_DAMAGE_SCALE / TRAP_DAMAGE_SCALE. The damage is built from the
+  // GEM's level, not the character's, so the text does not claim it grows with level.
+  aura: (v) => [`Deals ${v.element} damage every second to enemies within ${v.radius} px; over its full duration, about half of a direct cast with the same cooldown. Grows with your attribute, skill level, weapon and damage bonuses.`,
+    `Щосекунди завдає шкоди (${UK_ELEMENT[v.element] || v.element}) ворогам у радіусі ${v.radius} px; за весь час дії — близько половини прямого застосування з таким самим відновленням. Зростає з характеристикою, рівнем уміння, зброєю та бонусами шкоди.`],
   revive: (v) => [`Revives you with ${pct(v * 100)}% life once, when you would die.`, `Воскрешає вас один раз із ${pct(v * 100)}% здоров'я, коли ви мали б загинути.`],
   form: (v) => [`Shapeshift (${v}): recast to leave the form.`, `Форма тварини (${UK_FORM[v] || v}): повторне використання повертає людську подобу.`],
   trap: (v) => ({
-    bear: ['Lays a bear trap: stuns and damages whoever steps on it.', 'Ставить ведмежий капкан: оглушує й ранить того, хто наступить.'],
+    bear: ['Lays a bear trap: stuns whoever steps on it and deals about half the damage of a direct cast with the same cooldown.', 'Ставить ведмежий капкан: оглушує того, хто наступить, і завдає близько половини шкоди прямого застосування з таким самим відновленням.'],
     explosive: ['Lays a mine that explodes when an enemy comes near.', 'Ставить міну, що вибухає, коли ворог наближається.'],
     tar: ['Lays a tar pool that slows enemies standing in it.', 'Розливає смолу, що сповільнює ворогів у ній.'],
   }[v] || (() => { throw new Error(`skillDescriptions: unknown trap "${v}"`); })()),

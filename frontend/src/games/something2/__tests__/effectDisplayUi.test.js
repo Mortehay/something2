@@ -8,7 +8,8 @@ import { emptyAuraForm, auraToForm, auraFormToPayload } from '../auraForm.js';
 import { buffToForm, buffFormToPayload } from '../buffVisualForm.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const read = (rel) => fs.readFileSync(path.join(here, rel), 'utf8');
+// Source gates match on line structure, so a CRLF checkout (Windows) is read as LF.
+const read = (rel) => fs.readFileSync(path.join(here, rel), 'utf8').replace(/\r\n/g, '\n');
 
 // SOMET-769: the Code / Sprite display choice.
 describe('display in the three forms', () => {

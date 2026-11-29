@@ -71,6 +71,12 @@ function projectileHitsCreature(p, creature) {
   return p.ownerFaction !== targetFaction;            // never same faction
 }
 
+// A player's shot flies past a summon or charmed pet they are not hostile to (World.friendlyPet).
+function sparesPet(p, creature, friendlyPet) {
+  return p.ownerKind !== 'creature' && creature.charmOwnerUserId != null && !!friendlyPet
+    && friendlyPet(p.ownerId, creature, p.fromVillage === true);
+}
+
 // SOMET-286: of everything projectileHitsCreature refuses, only ONE case is a
 // refusal the shooter deserves to see -- a PLAYER's shot passing through a
 // guard. The others (a shot meeting its own shooter, a hostile's shot meeting
@@ -361,12 +367,13 @@ class ProjectileSim {
   // target caught in the blast, matching the direct-hit branches in step()
   // below rather than a single flat award per detonation regardless of how
   // many targets it actually caught.
-  _detonate(p, bx, by, { creatureList, creatures, players, map, now, inVillage, canHurtPlayer }, kills, stoneHits, blocks) {
+  _detonate(p, bx, by, { creatureList, creatures, players, map, now, inVillage, canHurtPlayer, friendlyPet }, kills, stoneHits, blocks) {
     const r = p.aoeRadius;
     // One blast sound per detonation, not one per victim, in the shot's own
     // family: an explosive arrow is still a ranged hit.
     this._pushHitSfx(p, bx, by);
     for (const c of creatureList) {
+      if (sparesPet(p, c, friendlyPet)) continue;
       const hits = projectileHitsCreature(p, c);
       // SOMET-286: a guard runs the SAME falloff-radius and line-of-sight
       // tests a damageable target does, so the block cue appears exactly where
@@ -475,7 +482,7 @@ class ProjectileSim {
   // ~45 px per 20 Hz tick, larger than a creature's ~32 px capture radius, so a
   // single end-of-tick position check would miss. `pierceLeft` starts at the
   // weapon's `pierce` (targets it can hit); it despawns once that reaches 0.
-  step(dt, { creatures, players, map, now = 0, inVillage = () => false, canHurtPlayer = null }) {
+  step(dt, { creatures, players, map, now = 0, inVillage = () => false, canHurtPlayer = null, friendlyPet = null }) {
     const kills = [];
     const detonations = [];
     const survivors = [];
@@ -495,7 +502,7 @@ class ProjectileSim {
     // so nothing downstream could reconstruct the moment.
     const blocks = [];
     const creatureList = creatures.all(); // hoisted: creatures don't move during this step
-    const ctx = { creatureList, creatures, players, map, now, inVillage, canHurtPlayer };
+    const ctx = { creatureList, creatures, players, map, now, inVillage, canHurtPlayer, friendlyPet };
     for (const p of this.projectiles) {
       const speed = Math.hypot(p.vx, p.vy);
       let dead = !(speed > 0) || !Number.isFinite(speed) || !Number.isFinite(p.x) || !Number.isFinite(p.y);
@@ -516,6 +523,7 @@ class ProjectileSim {
 
         // Creatures.
         for (const c of creatureList) {
+          if (sparesPet(p, c, friendlyPet)) continue;
           if (!projectileHitsCreature(p, c)) {
             // SOMET-286: a guard the shot flew THROUGH. Tested with the same
             // swept capture radius a real hit uses, on the same sub-step, so

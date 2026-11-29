@@ -30,6 +30,24 @@ services:
     volumes:
       - ./backend:/app
       - ./.env:/app/.env
+      # Read-only views for the backend tests, which resolve the repo root as /
+      # (path.join(__dirname, '..', '..') from /app/tests). Listed one by one on
+      # purpose: never .env, compose/develop/.env* or compose/orangepi/secrets/.
+      - ./frontend:/frontend:ro
+      - ./backend/src:/backend/src:ro
+      - ./backend/scripts:/backend/scripts:ro
+      - ./backend/seeds:/backend/seeds:ro
+      - ./compose/develop/docker-compose.yml:/compose/develop/docker-compose.yml:ro
+      - ./compose/orangepi/docker-compose.yml:/compose/orangepi/docker-compose.yml:ro
+      - ./compose/orangepi/backend.Dockerfile:/compose/orangepi/backend.Dockerfile:ro
+      - ./compose/orangepi/frontend.Dockerfile:/compose/orangepi/frontend.Dockerfile:ro
+      - ./compose/orangepi/caddy:/compose/orangepi/caddy:ro
+      - ./compose/orangepi/deploy-hook:/compose/orangepi/deploy-hook:ro
+      - ./compose/orangepi/scripts:/compose/orangepi/scripts:ro
+      - ./Makefile:/Makefile:ro
+      - ./.env.example:/.env.example:ro
+      - ./.gitignore:/.gitignore:ro
+      - ./.dockerignore:/.dockerignore:ro
     environment:
       - DATABASE_URL=postgres://user:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/game_db
       - MINIO_ENDPOINT=minio

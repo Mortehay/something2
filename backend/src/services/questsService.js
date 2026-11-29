@@ -567,7 +567,8 @@ async function completeQuest(pool, characterId, questKeyOrId, legacyChoice = nul
       legacyChoice: appliedLegacyChoice,
       rewards: {
         gold: goldReward,
-        exp: expReward,
+        // What was granted: a repeatable quest pays more than its stored number (repeatableXp).
+        exp: addXp,
         passive_points: quest.passive_points_reward,
         title: quest.title_reward,
         item: rewardItem,

@@ -629,7 +629,8 @@ describe('new creature form helpers (SOMET-699)', () => {
   });
   it('the Entities tab new form builds from the same defaults', () => {
     expect(NEW_ENTITY_DEFAULTS).toEqual(ENTITIES_TAB_DEFAULTS);
-    const source = readFileSync(new URL('../EntityTypesAdmin.jsx', import.meta.url), 'utf8');
+    // Read as LF: the marker below spans a line break, and a Windows checkout has CRLF.
+    const source = readFileSync(new URL('../EntityTypesAdmin.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const newBranch = source.slice(source.indexOf('} else {\n      setFormData({'));
     expect(newBranch.slice(0, 400)).toContain('...NEW_ENTITY_DEFAULTS');
     expect(newBranch.slice(0, 400)).not.toMatch(/\bhp: 100\b/);

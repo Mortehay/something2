@@ -30,7 +30,39 @@ const CHARM_UK = {
   over_budget: "не вистачає харизми, щоб утримати ще одну істоту",
 };
 const named = (s) => look(s) || s;
+// The skill requirement lines of backend/seeds/data/skills.js checkGemRequirements.
+const STAT_FULL_UK = {
+  Strength: "Сила", Dexterity: "Спритність", Constitution: "Статура",
+  Intelligence: "Інтелект", Wisdom: "Мудрість", Charisma: "Харизма",
+};
+const WEAPON_NEED_UK = {
+  "Bow / Crossbow": "лук або арбалет",
+  "Melee Weapon (Sword, Axe, Spear)": "зброя ближнього бою (меч, сокира, спис)",
+  "Staff or Wand": "посох або жезл",
+  "Dagger or Knife": "кинджал або ніж",
+  "Unarmed or Fists/Quarterstaff": "голі руки, кастети або бойовий посох",
+  "Any Weapon": "будь-яка зброя",
+};
+function requirementList(list) {
+  const out = [];
+  for (const part of list.split(", ")) {
+    let m;
+    if ((m = /^Level (\d+)$/.exec(part))) out.push(`рівень ${m[1]}`);
+    else if ((m = /^(\d+) (\w+)$/.exec(part)) && STAT_FULL_UK[m[2]]) out.push(`${STAT_FULL_UK[m[2]]} ${m[1]}`);
+    else return null;
+  }
+  return out.join(", ");
+}
+const questList = (s) => s.replace(/"([^"]+)"/g, (m, title) => `«${named(title)}»`);
 const SERVER_PATTERNS = [
+  [/^Requires (.+) \(Equipped: (.+)\)$/, (m) => (WEAPON_NEED_UK[m[1]]
+    ? `Потрібно: ${WEAPON_NEED_UK[m[1]]} (у руках: ${m[2] === "Unarmed" ? "нічого" : named(m[2])})` : null)],
+  [/^Requires completing quests? (".+")$/, (m) => `Спершу виконайте: ${questList(m[1])}`],
+  [/^Requires (.+?)(?: and completing quests? (".+"))?$/, (m) => {
+    const list = requirementList(m[1]);
+    if (!list) return null;
+    return m[2] ? `Потрібно: ${list}; а також виконати: ${questList(m[2])}` : `Потрібно: ${list}`;
+  }],
   [/^requires level (\d+)$/, (m) => `потрібен рівень ${m[1]}`],
   [/^requires (\d+) ([A-Za-z]+)$/, (m) => {
     const stat = STAT_NAME_UK[m[2].toLowerCase()];

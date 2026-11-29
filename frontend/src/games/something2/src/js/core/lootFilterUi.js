@@ -133,6 +133,15 @@ export function applyHit(host, hit) {
     case 'lfbgcolor': commit(host, ed.setStyle(config, id, { bgColor: hit.color })); return;
     case 'lfbeamcolor': commit(host, ed.setStyle(config, id, { beamColor: hit.color })); return;
     case 'lffont': commit(host, ed.stepFont(config, id, hit.delta)); return;
+    case 'lfsound':
+      commit(host, ed.setStyle(config, id, { sound: hit.sound }));
+      if (host.previewDropSound) host.previewDropSound(hit.sound);
+      return;
+    case 'lfsound-preview': {
+      const rule = preset && preset.rules.find((r) => r.id === id);
+      if (rule && host.previewDropSound) host.previewDropSound(rule.style.sound);
+      return;
+    }
     case 'lfbeam': {
       const rule = preset && preset.rules.find((r) => r.id === id);
       if (rule) commit(host, ed.setStyle(config, id, { beam: !rule.style.beam }));

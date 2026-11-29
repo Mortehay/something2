@@ -291,6 +291,16 @@ function rollCrit(p, opts = {}) {
 //   formOnly   the timed part only applies while in a form
 //   trap / mark / transfuse   handled by the world (it needs the creatures)
 // A buff skill with no entry here is accepted and listed, but does nothing.
+// ---- trap and aura damage (balance knobs) -------------------------------------
+// A trap or an aura is built from the same curve as a direct damaging cast of the same
+// level and cooldown (world.castSkill), then scaled by these. 0.5 = half of that cast,
+// per single target. The skill descriptions say "half" (seeds/data/skillDescriptions.js):
+// change the words together with the numbers.
+//   TRAP_DAMAGE_SCALE  each trap that is laid (every placement is its own cast)
+//   AURA_DAMAGE_SCALE  one aura over its FULL duration, spread over its seconds
+const TRAP_DAMAGE_SCALE = 0.5;
+const AURA_DAMAGE_SCALE = 0.5;
+
 const FORM_DUR = 7200;
 const BUFFS = {
   war_battle_shout: { dur: 20, dealt: 1.2 },
@@ -859,6 +869,7 @@ function auraOf(p) {
 
 module.exports = {
   COOLDOWN_SLACK, CHANNEL_GAP_MS, LEECH_SKILL_SHARE, LEECH_CAP_FRACTION,
+  TRAP_DAMAGE_SCALE, AURA_DAMAGE_SCALE,
   BUFFS, MULTI_HIT, LOW_HP, WEAPON_TRAITS, BASE_CRIT_DMG, FORM_DUR,
   skillElementOf, skillElementMult, skillAttributeOf, skillAttributeDamageBonus, skillStatMult, resolveEffects,
   DEFAULT_WEAPON_SCALING, WEAPON_SCALING_BY_TYPE, weaponScalingOf, skillHitDamage,

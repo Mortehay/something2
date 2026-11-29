@@ -277,6 +277,23 @@ test('completeQuest marks the item reward as owed, and the ledger helpers are gu
   assert.strictEqual(await clearRewardPending(pool, 1, 5), true);
 });
 
+test('a repeatable quest reports the XP it granted, not the stored number', async () => {
+  let stored = null;
+  const client = {
+    async query(sql, params) {
+      if (/FROM quests WHERE key/.test(sql)) return { rows: [{ id: 6, key: 'd', title: 'Daily', act: 1, target_count: 1, objective_type: 'kill', repeat_kind: 'daily', gold_reward: 0, exp_reward: 20, passive_points_reward: 0 }] };
+      if (/FROM character_quests WHERE character_id/.test(sql)) return { rows: [{ status: 'active', progress_count: 1 }] };
+      if (/SELECT experience, level, passive_points FROM player_progression/.test(sql)) return { rows: [{ experience: 0, level: 100, passive_points: 0 }] };
+      if (/UPDATE player_progression\s+SET experience/.test(sql)) stored = params[1];
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const res = await completeQuest({ connect: async () => client }, 1, 'd');
+  assert.ok(res.rewards.exp > 20, `scaled: ${res.rewards.exp}`);
+  assert.strictEqual(res.rewards.exp, stored, 'what was written is what is reported');
+});
+
 test('a `kill` quest names a hostile creature that exists, never a player class', () => {
   // "Cultist" is a playable class, not a creature: a quest that asked for 25 of
   // them could never be completed.

@@ -29,7 +29,7 @@ export function blankRule(id, name) {
     enabled: true,
     action: 'emphasize',
     conditions: { rarities: [], categories: [], typeIds: [], minLevel: null, maxLevel: null, affixIds: [], affixMode: 'any' },
-    style: { textColor: null, bgColor: null, fontSize: null, beam: false, beamColor: null },
+    style: { textColor: null, bgColor: null, fontSize: null, beam: false, beamColor: null, sound: null },
   };
 }
 

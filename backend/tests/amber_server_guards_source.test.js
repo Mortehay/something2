@@ -57,7 +57,8 @@ test('both tick-loop triggers (doorway/edge and portal) skip a sealed player', (
 
 test('attack and skill refusals carry reason amber on the existing frames', () => {
   assert.match(server, /gate\.reason === 'amber'\)\) send\(ws, \{ type: 'attackrefused', reason: gate\.reason \}\)/);
-  assert.match(server, /\['form', 'form_spell', 'requirements_unmet', 'weapon_mismatch', 'amber'\]\.includes\(reason\)/);
+  // Every refused cast is answered now, amber among them (amber_server_live.test.js drives it).
+  assert.match(server, /if \(!ok\) refused\(reason \|\| 'refused', error\);/);
 });
 
 test('joins wait for the amber config, and the refresh timer is cleared on drain and close', () => {

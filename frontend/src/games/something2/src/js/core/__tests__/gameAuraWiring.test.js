@@ -5,7 +5,8 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 
-const src = fs.readFileSync(path.join(__dirname, "..", "Game.js"), "utf8");
+// Read as LF: the windows below are counted in characters, and CRLF adds one per line.
+const src = fs.readFileSync(path.join(__dirname, "..", "Game.js"), "utf8").replace(/\r\n/g, "\n");
 describe("Game.js aura wiring (SOMET-606)", () => {
   it("reconcile predicts with the server speed multiplier", () => {
     expect(src).toMatch(/speed:\s*PLAYER_SPEED_EFFECTIVE\s*\*\s*this\.selfSpeedMult/);

@@ -15,6 +15,21 @@ export const CUES = Object.freeze({
     { type: "sine", f0: 784, f1: 784, at: 0, dur: 0.18, gain: 0.08 },
     { type: "sine", f0: 1175, f1: 1175, at: 0.12, dur: 0.35, gain: 0.08 },
   ],
+  // Loot filter drop sounds (core/lootDropSound.js): a high two-note chime, a bell with its
+  // overtones, a low drum hit.
+  "drop-chime": [
+    { type: "sine", f0: 1319, f1: 1319, at: 0, dur: 0.14, gain: 0.09 },
+    { type: "sine", f0: 1760, f1: 1760, at: 0.09, dur: 0.28, gain: 0.09 },
+  ],
+  "drop-bell": [
+    { type: "sine", f0: 523, f1: 523, at: 0, dur: 0.9, gain: 0.1 },
+    { type: "sine", f0: 1046, f1: 1046, at: 0, dur: 0.6, gain: 0.05 },
+    { type: "triangle", f0: 1568, f1: 1568, at: 0, dur: 0.35, gain: 0.03 },
+  ],
+  "drop-drum": [
+    { type: "sine", f0: 160, f1: 50, at: 0, dur: 0.32, gain: 0.1 },
+    { type: "triangle", f0: 150, f1: 48, at: 0, dur: 0.28, gain: 0.1 },
+  ],
   // A short falling blip when it is interrupted.
   "cast-cancel": [
     { type: "square", f0: 300, f1: 120, at: 0, dur: 0.18, gain: 0.04 },

@@ -1,0 +1,6 @@
+# Tests compare these byte for byte (or hash them): check them out with LF everywhere,
+# whatever core.autocrlf says. Only these paths; the rest of the repo is left as it is.
+backend/tools/world_gen_ref/** text=auto eol=lf
+backend/tests/fixtures/** text=auto eol=lf
+backend/seeds/maps/*.json text eol=lf
+frontend/src/games/something2/src/js/core/skillsCatalog.generated.js text eol=lf

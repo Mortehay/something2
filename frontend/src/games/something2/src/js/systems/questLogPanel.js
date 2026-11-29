@@ -4,6 +4,7 @@
 
 import { GAME_WIDTH, GAME_HEIGHT } from "../core/constants.js";
 import { t as tr } from "../i18n/i18n.js";
+import { describeWhere } from "./itemActions.js";
 
 export const QUEST_PANEL_W = 760;
 // 22px taller than the lists need: the bottom strip carries the Spire progress line.
@@ -42,6 +43,35 @@ export const QUEST_GIVER_RANGE = 450;
 
 export function nearQuestGiver(givers, x, y) {
   return (Array.isArray(givers) ? givers : []).some((g) => Math.hypot(g.x - x, g.y - y) <= QUEST_GIVER_RANGE);
+}
+
+// Where to go when no quest giver is in range. Any giver takes and hands in any quest; the
+// quest's own village is preferred when this map has it. `pos` is the player's centre.
+export function questGiverHint(quest, givers, pos) {
+  if (!quest || !pos) return null;
+  const list = Array.isArray(givers) ? givers : [];
+  if (!list.length) {
+    return quest.village_key
+      ? tr("No quest giver on this map: go to {village}", { village: tr(humanizeVillage(quest.village_key)) })
+      : tr("No quest giver on this map: travel to a village");
+  }
+  const own = quest.village_key ? list.filter((g) => g.villageKey === quest.village_key) : [];
+  const dist = (g) => Math.hypot(g.x - pos.x, g.y - pos.y);
+  const giver = (own.length ? own : list).reduce((a, b) => (dist(b) < dist(a) ? b : a));
+  const { tiles, direction } = describeWhere(pos, giver);
+  if (!direction) return null;
+  const village = giver.villageKey ? tr(humanizeVillage(giver.villageKey)) : tr(giver.name || "Quest Giver");
+  return tr("Quest giver ({village}): {dir}, {tiles} tiles", { village, dir: tr(direction), tiles });
+}
+
+// What a daily / weekly pays at the character's level: the server grants at least this share of
+// the current level's cost (backend services/questsService.js repeatableXp). `xpToNext` is that
+// cost as the server sent it; without it (not loaded yet, or max level) the stored number stands.
+const REPEAT_LEVEL_SHARE = { daily: 0.15, weekly: 0.5 };
+export function repeatableXp(quest, stored, xpToNext) {
+  const share = quest && REPEAT_LEVEL_SHARE[quest.repeat_kind];
+  if (!share || !(stored > 0) || !Number.isFinite(xpToNext)) return stored;
+  return Math.max(stored, Math.round(xpToNext * share));
 }
 
 // "Spire: floor 12/61 · next boss: floor 15" for the log's footer, or null when
@@ -115,11 +145,12 @@ export function reputationLine(reputation) {
 }
 
 // "+50g · +200 EXP · Iron Sword" for a pick choice.
-export function choiceRewardText(c) {
+// `exp`: what this choice adds on top of the quest's own XP (defaults to the stored number).
+export function choiceRewardText(c, exp = c && c.exp_reward) {
   if (!c) return "";
   const parts = [];
   if (c.gold_reward > 0) parts.push(tr("+{n}g", { n: c.gold_reward }));
-  if (c.exp_reward > 0) parts.push(tr("+{n} EXP", { n: c.exp_reward }));
+  if (exp > 0) parts.push(tr("+{n} EXP", { n: exp }));
   if (c.item_reward) parts.push(tr(String(c.item_reward)));
   return parts.join(" · ");
 }
@@ -189,6 +220,9 @@ export function layoutQuestLog(state = {}) {
     questTab = "all",
     now = Date.now(),
     nearQuestGiver: atGiver = true,
+    questGivers = [],
+    playerPos = null,
+    xpToNext = null,
   } = state;
   const tab = QUEST_TABS.some((t) => t.key === questTab) ? questTab : "all";
   const quests = filterQuests(allQuests, tab);
@@ -244,6 +278,12 @@ export function layoutQuestLog(state = {}) {
   const trackedQuestKey = state.trackedQuestKey || (allQuests.find(q => q.status === "active")?.key || activeQuestKey);
   const selectedQuest = quests.find(q => q.key === activeQuestKey) || quests[0] || null;
 
+  const giverHint = atGiver ? null : questGiverHint(selectedQuest, questGivers, playerPos);
+  // The XP shown is what the turn-in will actually pay, a picked choice included.
+  const storedExp = Number(selectedQuest && selectedQuest.exp_reward) || 0;
+  const paidExp = (extra) => repeatableXp(selectedQuest, storedExp + (Number(extra) || 0), xpToNext);
+  let rewardExp = paidExp(0);
+
   let actionButtons = [];
   if (selectedQuest) {
     // Add Track Quest Toggle Button top-right of detail area
@@ -294,6 +334,7 @@ export function layoutQuestLog(state = {}) {
       const pickList = isPick && Array.isArray(selectedQuest.choices) ? selectedQuest.choices : [];
       const pickedKey = isPick ? ((pickChoices && pickChoices[selectedQuest.key]) || null) : null;
       const pickValid = !!pickedKey && pickList.some((c) => c.key === pickedKey);
+      if (pickValid) rewardExp = paidExp(pickList.find((c) => c.key === pickedKey).exp_reward);
       if (isPick) {
         const rowH = 30;
         const rowW = detailArea.w - 28 - 124;
@@ -307,7 +348,7 @@ export function layoutQuestLog(state = {}) {
           w: rowW,
           h: rowH,
           title: tr(c.label || c.key),
-          sub: choiceRewardText(c),
+          sub: choiceRewardText(c, paidExp(c.exp_reward) - paidExp(0)),
           disabled: !atGiver,
           color: !atGiver ? "#64748b" : c.key === pickedKey ? "#22c55e" : "#38bdf8",
         }));
@@ -350,6 +391,9 @@ export function layoutQuestLog(state = {}) {
         };
         actionButtons.push(cityBtn, surgeBtn);
         if (atGiver) hitAreas.push(cityBtn, surgeBtn);
+        if (giverHint) {
+          actionButtons.push({ type: "giver_hint", x: detailArea.x + 14, y: btnY - 30, text: giverHint });
+        }
       } else if (!isObjectiveComplete) {
         actionButtons.push({
           type: "banner_in_progress",
@@ -368,6 +412,7 @@ export function layoutQuestLog(state = {}) {
           questKey: selectedQuest.key,
           choiceKey: isPick ? pickedKey : null,
           disabled,
+          sub: giverHint,
           x: detailArea.x + 14,
           y: btnY,
           w: detailArea.w - 28,
@@ -407,6 +452,7 @@ export function layoutQuestLog(state = {}) {
         h: 42,
         text: atGiver ? tr("⚔️ Accept Quest") : tr("🔒 Accept only at a quest giver (! / ?)"),
         disabled: !atGiver,
+        sub: giverHint,
         color: atGiver ? "#eab308" : "#64748b",
       };
       actionButtons.push(acceptBtn);
@@ -416,7 +462,7 @@ export function layoutQuestLog(state = {}) {
 
   return {
     panel, title, close, hitAreas, listArea, detailArea,
-    quests: questItems, selectedQuest, legacyChoice, actionButtons, now, tabs, tab,
+    quests: questItems, selectedQuest, legacyChoice, actionButtons, now, tabs, tab, rewardExp,
     totalH, maxScroll, scrollY,
     header: {
       spireText: spireLine(spireProgress),
@@ -777,8 +823,8 @@ export function drawQuestLog(ctx, layout) {
     dy += 20;
 
     const rewardItems = [];
-    if (selectedQuest.exp_reward > 0) {
-      rewardItems.push({ text: tr("⚡ +{n} EXP", { n: selectedQuest.exp_reward }), color: "#38bdf8" });
+    if (layout.rewardExp > 0) {
+      rewardItems.push({ text: tr("⚡ +{n} EXP", { n: layout.rewardExp }), color: "#38bdf8" });
     }
     if (selectedQuest.gold_reward > 0) {
       rewardItems.push({ text: tr("🪙 +{n}g Gold", { n: selectedQuest.gold_reward }), color: "#fde047" });
@@ -822,7 +868,11 @@ export function drawQuestLog(ctx, layout) {
     // --- Action Buttons & Banners ---
     if (layout.actionButtons && layout.actionButtons.length > 0) {
       for (const btn of layout.actionButtons) {
-        if (btn.type === "banner" || btn.type === "banner_locked" || btn.type === "banner_in_progress") {
+        if (btn.type === "giver_hint") {
+          ctx.fillStyle = "#fde047";
+          ctx.font = "11px monospace";
+          ctx.fillText(btn.text, btn.x, btn.y);
+        } else if (btn.type === "banner" || btn.type === "banner_locked" || btn.type === "banner_in_progress") {
           drawRoundedRect(ctx, btn.x, btn.y, btn.w, btn.h, 8);
           ctx.fillStyle = btn.type === "banner"
             ? "rgba(34, 197, 94, 0.15)"
@@ -899,7 +949,12 @@ export function drawQuestLog(ctx, layout) {
 
           ctx.fillStyle = btn.disabled ? "#94a3b8" : "#ffffff";
           ctx.font = "bold 13px monospace";
-          ctx.fillText(btn.text, btn.x + 16, btn.y + 13);
+          ctx.fillText(btn.text, btn.x + 16, btn.y + (btn.sub ? 6 : 13));
+          if (btn.sub) {
+            ctx.fillStyle = "#fde047";
+            ctx.font = "11px monospace";
+            ctx.fillText(truncateText(ctx, btn.sub, btn.w - 24), btn.x + 16, btn.y + 25);
+          }
         }
       }
     }

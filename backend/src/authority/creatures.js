@@ -3503,8 +3503,8 @@ class CreatureSim {
   // immuneToPlayerDamage). The one creature-owned caller of this file's melee
   // code — the tick's guard branch — does not go through this method, so a
   // guard's own strike on a hostile is untouched.
-  meleeArcTargets(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom = null) {
-    return this.meleeArcScan(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom).hit;
+  meleeArcTargets(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom = null, attackerId = null) {
+    return this.meleeArcScan(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom, attackerId).hit;
   }
 
   // SOMET-522. How many living, hostile creatures stand within `radius` of a
@@ -3554,9 +3554,13 @@ class CreatureSim {
   // The immunity test moved AFTER the geometry (it used to short-circuit
   // before it) purely so a blocked target is known to be in range; `hit` is
   // unchanged either way, since both filters are conjunctive.
-  meleeArcScan(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom = null) {
+  meleeArcScan(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom = null, attackerId = null) {
     const hit = [], blocked = [];
     for (const [id, c] of this.creatures) {
+      // Somebody else's pet the attacker is not hostile to (World.friendlyPet, set on this sim
+      // by the owning World): passed through silently, like their own.
+      if (attackerId != null && c.charmOwnerUserId != null && c.charmOwnerUserId !== attackerId
+          && this.friendlyPet && this.friendlyPet(attackerId, c)) continue;
       const cc = center(c);
       if (!inArc(ox, oy, nx, ny, cc.x, cc.y, reach, arcWidth, hitRadius(c))) continue;
       // Terrain blocks the swing, exactly as it blocks a projectile.
@@ -3602,7 +3606,7 @@ class CreatureSim {
   // weapon swing and a wave, which behave exactly as before.
   applyMeleeArc(ox, oy, nx, ny, reach, arcWidth, damage, element, now = 0, sourceId = null, augment = null, pacifiedFrom = null, hitStatuses = null, opts = null) {
     const killed = [];
-    for (const id of this.meleeArcTargets(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom)) {
+    for (const id of this.meleeArcTargets(ox, oy, nx, ny, reach, arcWidth, pacifiedFrom, sourceId)) {
       const c = this.creatures.get(id);
       if (!c) continue;
       if (opts) {

@@ -64,6 +64,8 @@ const STATUS_VISUALS_REFETCH_MS = 30000;
 import { indexEffects, addEffects, pruneEffects, capParticles, spriteKey, beamDrawnByVisual } from "./vfx.js";
 import { assetUrl } from "../net/assets.js";
 import { shouldRepeatAttack, refusalStopsHold } from "./constantAttack.js";
+import { DropSounds, dropCueName } from "./lootDropSound.js";
+import { beginCast, noteCastSent, rollbackCast, refusalText } from "./castRefusal.js";
 import { authorityWsUrl } from "../net/authorityUrl.js";
 import {
     emptyExtras, frameCarriesStats, mergeFrameStats, mergeSeedStats,
@@ -382,6 +384,7 @@ export class Game {
         // Loot filter: the account's config (from the joined frame; `version` invalidates the per-item
         // verdict cache), and the item-affix catalog the editor offers. See core/lootFilter.js.
         this.lootFilterState = { config: defaultFilterConfig(), version: 0, affixes: [] };
+        this.dropSounds = new DropSounds();
         this.lootFilterOpen = false;
         this.lootUi = newLootUi();
         this._lfEditSeq = 0;   // bumped by every local edit
@@ -1466,7 +1469,7 @@ export class Game {
                         this._onWorldBossStatusChange(this.getWorldBossStatus());
                     }
                 },
-                onItems: (msg) => this.groundItems.applySnapshot(msg.items || []),
+                onItems: (msg) => this._onGroundItems(msg.items || []),
                 // An item arriving while the merchant is open needs a sell quote,
                 // and quotes only come with a `shop` frame.
                 onPicked: (msg) => { if (msg.item) { addItem(this.inventory, msg.item); this._refreshShop(); } },
@@ -1566,12 +1569,7 @@ export class Game {
                 onPartyInvite: (msg) => this._setPartyInvite(msg),
                 onPartyError: (msg) => this._onPartyError(msg),
                 onSynergy: (msg) => { this.synergyFx = { ...msg, at: performance.now() }; },
-                onSkillRefused: (m) => {
-                    // Sealed in amber: stop any held skill/attack repeat, or every
-                    // held input earns another refusal.
-                    if (m && m.reason === 'amber') this._stopConstantAttack();
-                    if (m && m.error) this.showToast(t(m.error));
-                },
+                onSkillRefused: (m) => this._onSkillRefused(m),
                 onAdminResult: (msg) => { if (this._onAdminResult) this._onAdminResult(msg); },
                 onLootFilter: (msg) => this._setLootFilter(msg && msg.config),
                 onLootFilterRejected: (msg) => this._onLootFilterRejected(msg),
@@ -2186,6 +2184,28 @@ export class Game {
             this._channelTicks = (this._channelTicks || 0) + 1;
             this._activateHotbarSkill(this._channeledSlot, true);
         }
+    }
+
+    // The server refused a cast: take back what the client did in advance and say why.
+    _onSkillRefused(msg) {
+        if (!msg) return;
+        // Sealed in amber: stop any held skill/attack repeat, or every held input
+        // earns another refusal.
+        if (msg.reason === 'amber') this._stopConstantAttack();
+        // A channel the server will not continue ends here, with no release cooldown.
+        // A 'cooldown' tick is only ahead of the server's gate: the channel goes on.
+        if (msg.reason !== 'cooldown' && this._channeledSkillId === msg.skillId) {
+            this._channeledSlot = null;
+            this._channeledSkillId = null;
+            this._channelTicks = 0;
+            if (this.activeBuffs) this.activeBuffs.delete('channel_focus');
+        }
+        rollbackCast(this, msg.skillId);
+        // No life was paid, so the next drop in HP is not an expected one.
+        this._expectSelfHpDropUntil = 0;
+        // Network jitter can bunch two channel ticks inside the server's gap: not news.
+        if (msg.reason === 'cooldown' && this._channeledSkillId === msg.skillId) return;
+        this._showToast(t(refusalText(msg)));
     }
 
     // The server refused an attack. Only a refusal the player cannot wait out
@@ -2993,6 +3013,12 @@ export class Game {
                 pickChoices: this.questPickChoices || {},
                 questTab: this.questTab || 'all',
                 nearQuestGiver: this._nearQuestGiver(),
+                questGivers: this.questGivers || [],
+                playerPos: this.player ? {
+                    x: this.player.x + (this.player.width || 64) / 2,
+                    y: this.player.y + (this.player.height || 64) / 2,
+                } : null,
+                xpToNext: (this.progressionExtras && this.progressionExtras.xpToNext) ?? null,
                 trackedQuestKey: this.trackedQuestKey || null,
                 // SOMET-493. `enabled` false short-circuits the whole pass in
                 // RenderSystem, so a player who never turns it on pays one
@@ -3323,6 +3349,8 @@ export class Game {
         if (this._otherPanelOpen('questLog')) return;
         this.closeAllPanels('questLog');
         this.questLogOpen = true;
+        // A daily's XP is shown from the current level's cost.
+        if (this._refreshProgressionBundle) this._refreshProgressionBundle();
         return this.loadQuests();
     }
 
@@ -3450,6 +3478,20 @@ export class Game {
         this._showToast(this.buildFollowing
             ? t('Following build: {name}. Open the Passive Tree (P) to see the next steps.', { name: t(guide.name) })
             : t('Build tracking off.'));
+    }
+
+    // A ground-item snapshot; items never seen before may sound (the loot filter decides).
+    _onGroundItems(items) {
+        this.groundItems.applySnapshot(items);
+        const types = this.inventory && this.inventory.types;
+        const sound = this.dropSounds.take(this.groundItems.all(), this.lootFilterState,
+            (id) => (types ? types.get(id) || null : null), performance.now());
+        if (sound) this.previewDropSound(sound);
+    }
+
+    // Synthesised on the SFX bus, so the SFX / master volume and mute apply.
+    previewDropSound(sound) {
+        if (sound && this.audio) this.audio.playCue(dropCueName(sound));
     }
 
     // Apply a loot filter config from the server (joined frame, or the echo of a save). Bumping
@@ -4784,6 +4826,7 @@ export class Game {
                 if (this.showToast) this.showToast(t('⚠️ Not enough Mana! (Need {cost} MP)', { cost: formCost }));
                 return;
             }
+            const formCast = beginCast(this, s.id);
             if (formCost > 0) this.localMana = Math.max(0, (this.localMana != null ? this.localMana : 100) - formCost);
             this.skillCooldowns.set(s.id, nowMs + (s.cooldown || 1) * 1000);
             if (this.authorityClient) this.authorityClient.sendCastSkill(s.id, px, py, 0, 1);
@@ -4807,6 +4850,7 @@ export class Game {
 
                 if (this.showToast) this.showToast(t('Transformed into {form} Form! {emoji} ({perks})', { form: t(transformForm.toUpperCase()), emoji, perks }));
             }
+            noteCastSent(this, formCast);
             return;
         }
 
@@ -4842,6 +4886,9 @@ export class Game {
             const poolDrain = (maxPool * (channelStack * 0.0125)) / 4;
             cost = Math.max(1, Math.round(baseCost * costMult + poolDrain));
         }
+
+        // What a refusal from the server would have to put back.
+        const pendingCast = beginCast(this, s.id);
 
         if (s.costType === 'mana' && cost > 0) {
             const currentMana = this.localMana != null ? this.localMana : 100;
@@ -5029,6 +5076,7 @@ export class Game {
         // 8. Dispatch real skill cast to server so creatures take real damage and server deducts resources / applies buffs
         if (this.authorityClient && (s.type === 'melee' || s.type === 'magic' || s.type === 'debuff' || s.type === 'buff')) {
             this.authorityClient.sendCastSkill(s.id, targetX, targetY, nx, ny);
+            noteCastSent(this, pendingCast);
             if (this.entityAnim) this.entityAnim.noteAttack('self', performance.now(), true);
         }
 

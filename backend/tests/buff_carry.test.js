@@ -59,6 +59,8 @@ test('expired, stealth, dead and other-character buffs are not carried', () => {
 
 test('server wires stash on close and restore on join', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/authority/server.js'), 'utf8');
-  assert.match(src, /carriedBuffs\.stash\(ws\.characterId[\s\S]{0,120}removePlayer\(ws\.userId\)/);
-  assert.match(src, /importBuffs\([^\n]*carriedBuffs\.take\(ws\.characterId\)[\s\S]{0,200}applyBoon/);
+  // Stashed beside the vitals, before the close handler awaits anything; restored right after
+  // addPlayer, before the boon (audit_session_fixes_live.test.js drives both).
+  assert.match(src, /rememberVitals\(p\);[^\n]*\n\s*carriedBuffs\.stash\(ws\.characterId/);
+  assert.match(src, /addPlayer\([\s\S]{0,1600}importBuffs\([^\n]*carriedBuffs\.take\(ws\.characterId\)[\s\S]*applyBoon/);
 });

@@ -19,7 +19,7 @@ const { effectsOf, DOT_SHARE } = require('../../seeds/data/skillEffects.js');
 const E = require('./effects.js');
 const { shoveCreature, effectiveMit, immuneToPlayerDamage, pacifiedAgainst } = require('./creatures.js');
 const { shoveAwayFrom } = require('./knockback.js');
-const { normalizeAim } = require('./weapons.js');
+const { normalizeAim, hasLineOfSight } = require('./weapons.js');
 const { playerKey, applyDamageWithEffects } = require('./damage.js');
 const skillBalance = require('./skillBalance.js');
 
@@ -240,7 +240,9 @@ class CastFx {
       .filter((c) => !seen.has(c.id) && !c.isDummy && c.hp > 0 && c.faction !== 'charmed'
         && mayHit(c, ctx.userId, E.charmerOf(this.p, now)))
       .map((c) => ({ c, d: Math.hypot(centre(c).x - seedPoint.x, centre(c).y - seedPoint.y) }))
-      .filter((o) => o.d <= CHAIN_RADIUS)
+      .filter((o) => o.d <= CHAIN_RADIUS
+        // A jump does not pass through a wall either.
+        && hasLineOfSight(world.map, seedPoint.x, seedPoint.y, centre(o.c).x, centre(o.c).y))
       .sort((a, b) => a.d - b.d)
       .slice(0, n);
     for (const { c } of near) {
@@ -264,6 +266,7 @@ class CastFx {
       if (c.faction === 'charmed' || E.isCcImmune(c) || c.isDummy || !mayHit(c, p.userId)) continue;
       const cc = centre(c);
       if (Math.hypot(cc.x - ctx.px, cc.y - ctx.py) > r) continue;
+      if (!hasLineOfSight(world.map, ctx.px, ctx.py, cc.x, cc.y)) continue;
       c._tauntUntil = now + e.s * 1000;
       c._tauntedBy = p.userId;
     }
@@ -301,6 +304,7 @@ function tickEchoes(world) {
       if (c.isDummy || c.faction === 'charmed' || !mayHit(c, ec.ownerId)) continue;
       const cc = centre(c);
       if (Math.hypot(cc.x - ec.x, cc.y - ec.y) > ec.radius) continue;
+      if (!hasLineOfSight(world.map, ec.x, ec.y, cc.x, cc.y)) continue;
       if (world.creatures.damageCreatureById(c.id, ec.damage, ec.element, world.now, source)) {
         kills.push({ id: c.id, killerUserId: ec.ownerId });
       }
@@ -312,6 +316,7 @@ function tickEchoes(world) {
         if (world.pvpBlocked(owner, o) || !world.canHurtPlayer(owner.userId, o.userId)) continue;
         const oc = centre(o);
         if (Math.hypot(oc.x - ec.x, oc.y - ec.y) > ec.radius) continue;
+        if (!hasLineOfSight(world.map, ec.x, ec.y, oc.x, oc.y)) continue;
         applyDamageWithEffects(o, ec.damage, ec.element, effectiveMit(o), world.now, source);
       }
     }

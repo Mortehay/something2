@@ -35,7 +35,8 @@ describe('imports that could resolve to a case-colliding file', () => {
     expect(names).toEqual(expect.arrayContaining(['PlayerWorldMap.jsx', 'playerWorldMap.js']));
   });
 
-  it('no relative import omits the extension when its target has a case twin', () => {
+  // Reads every source file: far over the 5 s default on a Windows bind mount under load.
+  it('no relative import omits the extension when its target has a case twin', { timeout: 60_000 }, () => {
     const bad = [];
     for (const f of files) {
       const text = fs.readFileSync(f, 'utf8');

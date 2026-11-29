@@ -18,6 +18,7 @@ const { withFixtureWorld } = require('./helpers/fixtureWorld');
 const { withDatabase, databaseName, recreate, drop, migrate, seed } = require('../scripts/testdb.js');
 
 const BASE_URL = process.env.TEST_DATABASE_URL;
+const BOOT_WAIT_MS = 180000;
 const TAG = `s720s_${process.pid}_${Date.now().toString(36)}`;
 
 function freePort() {
@@ -64,11 +65,15 @@ test('SIGTERM writes the unflushed statistics, then the process exits', { skip: 
     let log = '';
     child.stdout.on('data', (d) => { log += d; });
     child.stderr.on('data', (d) => { log += d; });
-    const end = Date.now() + 20000;
+    // Loading src/index.js alone can take longer than 20 s where the source is a bind mount from a
+    // synced Windows folder, so the wait is generous; the test's own timeout still bounds a real hang.
+    const started = Date.now();
+    const end = started + BOOT_WAIT_MS;
     while (!/Authority WS attached/.test(log)) {
       assert.ok(Date.now() < end && child.exitCode === null, `the backend did not boot:\n${log.slice(-400)}`);
       await new Promise((r) => { setTimeout(r, 50); });
     }
+    t.diagnostic(`backend booted in ${Date.now() - started} ms`);
 
     const token = jwt.sign({ user_id: u.rows[0].id, tv: u.rows[0].token_version }, secret, { algorithm: 'HS256' });
     ws = new WebSocket(`ws://127.0.0.1:${port}/authority?token=${encodeURIComponent(token)}`);

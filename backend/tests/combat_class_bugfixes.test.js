@@ -211,7 +211,8 @@ test('trap and aura damage follows level, attribute and skill level', () => {
     const levelled = trapHit(id, {}, 20);
     assert.ok(base > weak, `${id}: ${attr} ${base} > ${weak}`);
     assert.ok(levelled > base, `${id}: skill level ${levelled} > ${base}`);
-    const perUnit = id === 'mag_immolation_aura' ? spec.castDamage(s) / bal.BUFFS[id].dur : spec.castDamage(s);
+    const perUnit = id === 'mag_immolation_aura'
+      ? (spec.castDamage(s) * bal.AURA_DAMAGE_SCALE) / bal.BUFFS[id].dur : spec.castDamage(s) * bal.TRAP_DAMAGE_SCALE;
     assert.ok(weak >= perUnit * 0.8, `${id}: on the level curve (${weak} vs ${perUnit})`);
   }
 });
