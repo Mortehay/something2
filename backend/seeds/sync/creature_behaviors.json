@@ -1,16 +1,16 @@
 {
   "header": {
-    "exported_at": "2026-11-09T09:43:37.365Z",
-    "exported_by": "unnamed-pc",
+    "exported_at": "2026-11-21T08:39:07.065Z",
+    "exported_by": "linux-dev",
     "group": "creature_behaviors",
     "row_counts": {
       "behavior_drops": 9,
-      "chest_loot": 36,
+      "chest_loot": 38,
       "creature_abilities": 28,
       "creature_behavior_skills": 31,
       "creature_behaviors": 24
     },
-    "schema_version": "1714440874000_world_boss_distinct_kits"
+    "schema_version": "1714440899801_creature_body_plan_blob_multileg"
   },
   "tables": {
     "behavior_drops": [
@@ -170,6 +170,15 @@
         "sync_uuid": "6f9debc3-6ad8-cc20-cb46-e7cbea95a64c"
       },
       {
+        "chance": 0.12,
+        "item_type_id": "620293ac-f8f0-4187-b30c-e8de1fa2328b",
+        "level_max": 19,
+        "level_min": 10,
+        "max_qty": 1,
+        "min_qty": 1,
+        "sync_uuid": "f43a2fb5-13ac-d517-796c-403a31c9903c"
+      },
+      {
         "chance": 0.22,
         "item_type_id": "957432e9-3bbe-25c4-28a9-8098c0b201e6",
         "level_max": 19,
@@ -222,6 +231,15 @@
         "max_qty": 1,
         "min_qty": 1,
         "sync_uuid": "4913747a-2c1c-d14b-688e-5e285ccc68d4"
+      },
+      {
+        "chance": 0.12,
+        "item_type_id": "5d17034e-e172-273f-027d-4c527e90a694",
+        "level_max": 39,
+        "level_min": 20,
+        "max_qty": 1,
+        "min_qty": 1,
+        "sync_uuid": "9e43ab00-2e5e-50fb-65c8-872de805da84"
       },
       {
         "chance": 0.2,
