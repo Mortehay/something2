@@ -151,6 +151,9 @@ function applyDamage(target, raw, element, mit = NO_MITIGATION, now = undefined,
   // survives defense and resistance. Only that boss's creature carries the field.
   const taken = target.damageTakenMult;
   if (Number.isFinite(taken) && taken > 0 && taken < 1) final = Math.max(MIN_DAMAGE, final * taken);
+  // A player's own summon or charmed pet takes nothing from its owner, whatever the
+  // path (the target lists skip it too; this is the one place that covers all of them).
+  if (target.charmOwnerUserId != null && source === playerKey(target.charmOwnerUserId)) return 0;
   // The practice dummy (trainingDummy.js): a player's hit is counted for the DPS
   // meter and then thrown away - it never loses hp, never provokes, never dies.
   // Anything that is not a player's hit is ignored outright.
@@ -169,8 +172,10 @@ function applyDamage(target, raw, element, mit = NO_MITIGATION, now = undefined,
   // soaks damage before HP does. Only the shield's owner has the field, so for
   // every player and ordinary creature this is a no-op. The attacker is still
   // credited the full amount below: breaking a shield is real work.
-  // Player buffs (Shield Wall, Mana Shield, Bone Armor ...) soften what is left.
-  if (target.buffs && target.buffs.size > 0) final = skillBalance.mitigateIncoming(target, final, el, source);
+  // The target's own defences: tree dodge / reflect, "when you are hit" affixes and
+  // buffs (Shield Wall, Mana Shield, Bone Armor ...). Not gated on a running buff:
+  // the tree and gear halves apply to a player with no buff at all.
+  final = skillBalance.mitigateIncoming(target, final, el, source);
   let toHp = final;
   if (target.shield > 0) {
     // A boss's shield may be element-locked (shieldWeakTo): the shield "feels"

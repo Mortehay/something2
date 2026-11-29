@@ -65,13 +65,29 @@ const { vendorBuyPrice, loadLegacyChoice } = require('../services/legacyEffects.
 const { loadCompletedQuests } = require('../services/questsService.js');
 const trainingDummy = require('./trainingDummy.js');
 const achievements = require('../services/achievements.js');
-const { pendingRewardItems, clearRewardPending, recordNode, doneNodeKeys, recordFloor, floorFromWorldName, recordItem, recordChest, recordReach } = require('../services/questsService.js');
+const { recordNode, doneNodeKeys, recordFloor, floorFromWorldName, recordItem, recordChest, recordReach } = require('../services/questsService.js');
 const { worldQuestNodes, nearestQuestNode } = require('../services/questNodes.js');
 const { respawnDueCreatures, enqueueDeficit, CREATURE_SWEEP_MS } = require('../services/creatureRespawn');
 const { PICKUP_RADIUS } = require('./groundItems');
 const lootFilter = require('./lootFilter');
 // How long a quest reward item waits on the ground for its owner (reserved for them meanwhile).
 const QUEST_REWARD_TTL_MS = 60 * 60 * 1000;
+// Claiming the owed quest reward items is ONE statement: whoever gets a row back owns its delivery, so two
+// deliveries racing (a double join) cannot both drop it. A failed drop puts the flag back.
+const CLAIM_OWED_REWARDS_SQL = `UPDATE character_quests cq SET reward_item_pending = false
+  FROM quests q
+ WHERE q.id = cq.quest_id AND cq.character_id = $1 AND cq.reward_item_pending
+   AND COALESCE(cq.reward_item_name, q.item_reward) IS NOT NULL
+ RETURNING cq.quest_id, COALESCE(cq.reward_item_name, q.item_reward) AS item`;
+const OWE_REWARD_AGAIN_SQL = `UPDATE character_quests SET reward_item_pending = true
+ WHERE character_id = $1 AND quest_id = $2`;
+// How long a server-issued arrival (travel, doorway, portal, admin teleport) waits for its rejoin. A client
+// that ignores the `transition` frame must not keep it as a recall. A death relocation does not expire.
+const ARRIVAL_TTL_MS = 60 * 1000;
+// How long hp/mana/stamina (and a pending death) are remembered after a disconnect: reconnecting is not a heal.
+const VITALS_MEMORY_MS = 10 * 60 * 1000;
+// Ground item ids players dropped, per world: taking one back is not "collecting" for a quest.
+const PLAYER_DROPS_MAX = 5000;
 // How close (px) a player must be to a quest giver to take or hand in a quest. A village is a few
 // hundred px across, so this is "in the village square", not "touching the NPC".
 const QUEST_GIVER_RANGE = 450;
@@ -739,7 +755,42 @@ function attachAuthority(httpServer, pool, opts = {}) {
   const sessionsByUser = new Map(); // userId -> ws (exactly one live authority session per account)
   // Party system: one manager for the whole server -- a party outlives a map change.
   const partyService = createPartyService({ worlds, sessionsByUser, send });
-  const pendingArrivals = new Map(); // characterId -> { worldId, x, y } : a doorway-arrival spawn override
+  const pendingArrivals = new Map(); // characterId -> { worldId, x, y, expiresAt? } : a doorway-arrival spawn override
+  const arrivalTtlMs = opts.arrivalTtlMs ?? ARRIVAL_TTL_MS;
+  const pendingArrivalFor = (characterId) => {
+    const a = pendingArrivals.get(characterId);
+    if (a && a.expiresAt != null && Date.now() >= a.expiresAt) {
+      pendingArrivals.delete(characterId);
+      return undefined;
+    }
+    return a;
+  };
+  // characterId -> the pools the character left with. A full pool is not recorded, so it comes back full.
+  const vitalsMemory = new Map();
+  const vitalsMemoryMs = opts.vitalsMemoryMs ?? VITALS_MEMORY_MS;
+  const rememberVitals = (p) => {
+    if (!p || p.characterId == null) return;
+    const v = { at: Date.now() };
+    if (p.hp <= 0 || p._owedDeath) v.dead = true;
+    else if (p.hp < p.maxHp) v.hp = p.hp;
+    if (p.mana < p.maxMana) v.mana = p.mana;
+    if (p.stamina < p.maxStamina) v.stamina = p.stamina;
+    vitalsMemory.set(p.characterId, v);
+  };
+  const takeVitals = (characterId) => {
+    const v = vitalsMemory.get(characterId);
+    vitalsMemory.delete(characterId);
+    return v && Date.now() - v.at < vitalsMemoryMs ? v : null;
+  };
+  // userId -> ops running right now, whichever socket queued them. A join waits for them.
+  const runningOps = new Map();
+  // worldId -> Set of player-dropped ground item ids. Held here so it outlives the world entry's eviction.
+  const playerDropsByWorld = new Map();
+  const playerDropsFor = (worldId) => {
+    let set = playerDropsByWorld.get(worldId);
+    if (!set) { set = new Set(); playerDropsByWorld.set(worldId, set); }
+    return set;
+  };
 
   // SOMET-676: set by drain(). From then on no socket is upgraded and no join is
   // accepted, so the set of players the drain persists cannot grow underneath it.
@@ -968,6 +1019,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
           // rolls them with this, and a hand-built test entry has none (see scrollDrops.js).
           scrollRng: Math.random,
           gearRng: Math.random, // chests add one piece of level-appropriate wild gear (chestLoot.js)
+          playerDrops: playerDropsFor(canonicalId), // see loot.js dropItem
+          playerDropsMax: PLAYER_DROPS_MAX,
         };
         worlds.set(canonicalId, entry);
         entry.world.parties = partyService.parties; // friendly-fire gate (World.canHurtPlayer)
@@ -1035,7 +1088,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
     // walked through the door, not about the account. Keying it by user would
     // hand the arrival point to whichever character next joined on that
     // account.
-    const pend = pendingArrivals.get(characterId);
+    const pend = pendingArrivalFor(characterId);
     const pending = (pend && pend.worldId === worldId) ? { x: pend.x, y: pend.y, hp: pend.hp, mana: pend.mana, stamina: pend.stamina } : null;
     if (pending) pendingArrivals.delete(characterId);
     let persisted = null;
@@ -1235,10 +1288,16 @@ function attachAuthority(httpServer, pool, opts = {}) {
   // At join: pay any item rewards still owed (the player completed a quest while
   // not in a world, or the drop failed). Best-effort and detached.
   const deliverPendingRewardItems = (userId, characterId) => {
-    pendingRewardItems(pool, characterId)
-      .then(async (owed) => {
-        for (const o of owed) {
-          if (await dropQuestRewardItem(userId, o.item)) await clearRewardPending(pool, characterId, o.questId);
+    pool.query(CLAIM_OWED_REWARDS_SQL, [characterId])
+      .then(async (r) => {
+        for (const o of (r && r.rows) || []) {
+          let dropped = false;
+          try {
+            dropped = await dropQuestRewardItem(userId, o.item, characterId);
+          } catch (e) {
+            console.error('quest reward drop at join failed:', e);
+          }
+          if (!dropped) await pool.query(OWE_REWARD_AGAIN_SQL, [characterId, o.quest_id]);
         }
       })
       .catch((e) => console.error('quest reward delivery at join failed:', e));
@@ -1264,9 +1323,9 @@ function attachAuthority(httpServer, pool, opts = {}) {
   };
   const trackQuestItem = (entry, userId, characterId, picked, groundItemId = null) => {
     if (characterId == null || !picked) return;
-    // An item the player dropped themselves is not "found": no collect-quest credit for taking it back.
-    const holder = entry.world.getPlayer(userId);
-    if (holder && holder.ownDrops && groundItemId != null && holder.ownDrops.delete(groundItemId)) return;
+    // An item any player dropped is not "found": no collect-quest credit for taking it back, however it
+    // got there (relog, portal, handing it to a second player).
+    if (entry.playerDrops && groundItemId != null && entry.playerDrops.delete(groundItemId)) return;
     const type = entry.world.weapons.get(picked.typeId);
     if (!type || !type.name) return;
     pushQuestUpdates(entry, userId, recordItem(pool, characterId, type.name, picked.quantity || 1), 'item');
@@ -1381,7 +1440,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
 
   // SOMET-735. A world or dungeon boss's fixed reward, split over the group. Quest and
   // boss_kills credit stays with the killer, at the call site.
-  const payBossXp = (entry, killed, killerUserId, xp) => commitBossXp(pool, entry, killed, { killerUserId, xp })
+  // `capFixed` (dungeon bosses only): the boss's authored xp, which caps each share by the receiver's level.
+  const payBossXp = (entry, killed, killerUserId, xp, capFixed = null) => commitBossXp(pool, entry, killed, { killerUserId, xp, capFixed })
     .then((paid) => { for (const result of paid) applyKillXp(entry, result); })
     .catch((err) => console.error('death commit failed:', err));
 
@@ -1437,7 +1497,9 @@ function attachAuthority(httpServer, pool, opts = {}) {
             .catch((e) => { p._bossCleared.delete(entry.worldId); console.error('recordBossClear', e); });
         }
       }
-      return kill ? payBossXp(entry, killed, killerUserId, dungeonBossXp(kill.row && kill.row.xp_reward, kill.level)) : Promise.resolve(null);
+      if (!kill) return Promise.resolve(null);
+      const fixedXp = Number(kill.row && kill.row.xp_reward) || 0;
+      return payBossXp(entry, killed, killerUserId, dungeonBossXp(fixedXp, kill.level), fixedXp);
     }
     // SOMET-626 (S13): same reasoning as the boss above -- a dungeon-boss
     // escort minion has no world_creatures row either.
@@ -2088,11 +2150,25 @@ function attachAuthority(httpServer, pool, opts = {}) {
   // `error` frame.
   function chainOp(ws, label, fn, { notify = true } = {}) {
     ws._opChain = (ws._opChain || Promise.resolve()).then(async () => {
+      // An op still queued when its socket stopped being the account's session is dropped: the world's
+      // player under this userId may by then be another character.
+      if (sessionsByUser.get(ws.userId) !== ws) return;
+      const run = (async () => {
+        try {
+          await fn();
+        } catch (err) {
+          console.error(`${label} failed:`, err);
+          if (notify) send(ws, { type: 'error', message: `${label} failed` });
+        }
+      })();
+      let running = runningOps.get(ws.userId);
+      if (!running) { running = new Set(); runningOps.set(ws.userId, running); }
+      running.add(run);
       try {
-        await fn();
-      } catch (err) {
-        console.error(`${label} failed:`, err);
-        if (notify) send(ws, { type: 'error', message: `${label} failed` });
+        await run;
+      } finally {
+        running.delete(run);
+        if (running.size === 0 && runningOps.get(ws.userId) === running) runningOps.delete(ws.userId);
       }
     });
   }
@@ -2197,7 +2273,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
       // pendingArrivals is READ, not consumed: loadSpawn below is what clears
       // it, and taking it here would leave a refused-then-retried join with no
       // arrival point.
-      const pending = pendingArrivals.get(character.id);
+      const pending = pendingArrivalFor(character.id);
       // Fail CLOSED on a lookup error: an authorization check that defaults to
       // "allow" when the database hiccups is not a check. Logged separately so
       // a refusal caused by an outage is distinguishable in the logs from one
@@ -2293,7 +2369,10 @@ function attachAuthority(httpServer, pool, opts = {}) {
             // data. A cross-world kick reaches the close handler too, where this
             // is then a no-op on an already-clean bind.
             flushBind(prevP, Date.now(), true);
+            rememberVitals(prevP);
           }
+          // The kicked player object stays in its world until it is replaced; it must not keep looting.
+          if (prevP) prevP.autoLoot = false;
           trade.onLeave(ws.userId);
           try { send(prev, { type: 'kicked', reason: 'signed_in_elsewhere' }); } catch { /* best-effort */ }
           prev.terminate();
@@ -2311,6 +2390,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
 
         // SOMET-728: a trade of this player's may be settling. Read the bag after it.
         await trade.settled(ws.userId);
+        // And an item op the previous session was running: read the bag after its commit.
+        await Promise.allSettled([...(runningOps.get(ws.userId) || [])]);
 
         let inv = await loadInventory(pool, character.id);
         // Unconditional, no longer gated on an empty inventory. The gate was
@@ -2392,12 +2473,24 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // spawn.bind (SOMET-294) is the player_binds row as loaded, world id and
         // all -- distinct from spawn.respawn, which is always a point in THIS
         // world. See loadSpawn for why the two are separate facts.
+        // Pools carried over from the last disconnect (or from the session this join replaces, whose
+        // player may still be standing in this world).
+        const replaced = entry.world.getPlayer(ws.userId);
+        if (replaced && replaced.characterId === character.id) rememberVitals(replaced);
+        const left = takeVitals(character.id);
+        if (left) {
+          spawn.hp = left.dead ? 1 : left.hp;
+          spawn.mana = left.mana;
+          spawn.stamina = left.stamina;
+        }
         await amberConfigLoaded;
         entry.world.addPlayer(
           ws.userId, spawn, inv, spawn.respawn, gold, stats, character.id,
           spawn.bind, character.classPools, usesLifeCost,
           character.className, character.appearanceVariant,
         );
+        // Marked at once, so leaving again before the join finishes cannot shed the owed death.
+        if (left && left.dead) entry.world.getPlayer(ws.userId)._owedDeath = true;
         // Amber Stance: no teleport-cast cancel is needed here. addPlayer builds a
         // FRESH player object, so no cast can survive an arrival; the respawn
         // path (onPlayerDeath) is the one that cancels.
@@ -2674,6 +2767,12 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // transition path below, and visited_worlds_db.test.js asserts both.
         recordVisit(pool, character.id, entry.worldId)
           .catch((e) => console.error('recordVisit (join)', e));
+        // Left while dying: the death still happens (the next tick's resolveDeaths), penalty and all.
+        // Last, so a death relocation's `transition` comes after `joined`.
+        if (left && left.dead) {
+          const p = entry.world.getPlayer(ws.userId);
+          if (p) { p.hp = 0; p._owedDeath = false; }
+        }
       } catch (err) {
         console.error('join failed:', err);
         if (entry.sockets.get(ws.userId) === ws) entry.sockets.delete(ws.userId);
@@ -2770,7 +2869,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
         // third answer on the wire (refused-for-cooldown) that the deliberately
         // generic refusal above has no room for.
         pendingArrivals.set(characterId, {
-          worldId: dest.worldId, x: dest.x, y: dest.y,
+          worldId: dest.worldId, x: dest.x, y: dest.y, expiresAt: Date.now() + arrivalTtlMs,
           hp: p ? p.hp : undefined, mana: p ? p.mana : undefined, stamina: p ? p.stamina : undefined,
         });
         trade.onWorldChange(ws.userId);
@@ -3262,6 +3361,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
       if (!entry) return;
       if (typeof msg.skillId !== 'string') return;
       chainOp(ws, 'upgradeSkill', async () => {
+        const p = entry.world.getPlayer(ws.userId);
+        if (!p) return;
         const r = await upgradeSkill(pool, entry, ws.userId, ws.characterId, msg.skillId);
         if (!r.ok) { send(ws, { type: 'error', message: r.reason }); return; }
         send(ws, { type: 'skillUpgraded', skillId: r.skillId, level: r.level, cost: r.cost, gold: r.gold });
@@ -3274,6 +3375,8 @@ function attachAuthority(httpServer, pool, opts = {}) {
       if (!entry) return;
       if (typeof msg.itemId !== 'string') return; // wire hygiene: ids are strings
       chainOp(ws, 'drop', async () => {
+        const p = entry.world.getPlayer(ws.userId);
+        if (!p) return;
         const r = await dropItem(pool, entry, ws.userId, ws.characterId, msg.itemId, { ttlMs: groundItemTtlMs });
         if (r.ok) send(ws, { type: 'dropped', itemId: msg.itemId });
         else send(ws, { type: 'error', message: r.reason });
@@ -3942,6 +4045,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
           const targetY = Math.round(baseY + 80);
 
           pendingArrivals.set(ws.characterId, {
+            expiresAt: Date.now() + arrivalTtlMs,
             worldId: targetWorldId,
             x: targetX,
             y: targetY,
@@ -3983,6 +4087,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
           }
 
           pendingArrivals.set(ws.characterId, {
+            expiresAt: Date.now() + arrivalTtlMs,
             worldId: targetWorldId,
             x: targetX,
             y: targetY,
@@ -4013,6 +4118,19 @@ function attachAuthority(httpServer, pool, opts = {}) {
     ping(ws) { send(ws, { type: 'pong' }); },
 
     ...trade.handlers,
+  };
+
+  // One join at a time per socket. ws.worldId is only set at the end of a join, so without this a burst of
+  // join frames ran side by side: two characters in two worlds, and owed rewards delivered once per frame.
+  const joinOnce = messageHandlers.join;
+  messageHandlers.join = async (ws, msg) => {
+    if (ws._joining) return;
+    ws._joining = true;
+    try {
+      await joinOnce(ws, msg);
+    } finally {
+      ws._joining = false;
+    }
   };
 
   wss.on('connection', (ws) => {
@@ -4093,6 +4211,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
       if (entry.sockets.get(ws.userId) !== ws) return;
       const p = entry.world.getPlayer(ws.userId);
       if (p) {
+        rememberVitals(p); // before the awaits: a quick rejoin must already find them
         try { await persist(ws.worldId, ws.characterId, p); } catch { /* best-effort */ }
         // SOMET-294: a bind still sitting inside the write floor when the
         // socket goes must not be lost -- forced, because "the player is
@@ -4223,7 +4342,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
             }
             p._doorwayCdUntil = now + 1500;                       // suppress duplicate sends during reconnect
             pendingArrivals.set(p.characterId, {
-              worldId: t.toWorldId, x: t.arriveX, y: t.arriveY,
+              worldId: t.toWorldId, x: t.arriveX, y: t.arriveY, expiresAt: now + arrivalTtlMs,
               hp: p.hp, mana: p.mana, stamina: p.stamina,
             });
             trade.onWorldChange(p.userId);
@@ -4312,7 +4431,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
           }
           p._portalCdUntil = now + 1500;
           pendingArrivals.set(p.characterId, {
-            worldId: toWorldId, x: t.arriveX, y: t.arriveY,
+            worldId: toWorldId, x: t.arriveX, y: t.arriveY, expiresAt: now + arrivalTtlMs,
             hp: p.hp, mana: p.mana, stamina: p.stamina,
           });
           trade.onWorldChange(p.userId);

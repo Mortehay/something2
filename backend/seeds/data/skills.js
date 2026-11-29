@@ -2257,7 +2257,7 @@ function enrichSkillGems(list) {
       s.reqInt = 0;
       s.reqCha = 0;
       const isDagger = s.id.includes('knife') || s.id.includes('dagger') || s.id.includes('stab') || s.id.includes('shadow_step');
-      const isBow = s.id.includes('arrow') || s.id.includes('shot') || s.id.includes('barrage') || s.id.includes('snipe') || s.id.includes('volley') || s.id.includes('strafe') || s.id.includes('quiver');
+      const isBow = s.id.includes('arrow') || s.id.includes('shot') || s.id.includes('barrage') || s.id.includes('snipe') || s.id.includes('volley') || s.id.includes('strafe') || s.id.includes('quiver') || s.id.includes('bow_');
       s.reqWeapon = isBow ? 'bow' : (isDagger ? 'dagger' : (s.type === 'melee' ? 'dagger' : (s.type === 'buff' ? 'any' : 'bow')));
     } else if (cls === 'Mage') {
       s.gemColor = 'blue';

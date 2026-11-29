@@ -1487,7 +1487,7 @@ async function dropLegendaryItemForPlayer(pool, entry, userId, x, y, level = 100
     const ins = await pool.query(
       `INSERT INTO world_items (world_id, item_type_id, x, y, expires_at, quantity, rarity, item_level, affixes)
        VALUES ($1, $2, $3, $4, now() + (600000 * interval '1 millisecond'), 1, 'foxy', $5, $6::jsonb)
-       RETURNING id, item_type_id, x, y, expires_at, quantity, rarity, item_level`,
+       RETURNING id, item_type_id, x, y, expires_at, quantity, rarity, item_level, affixes`,
       [entry.worldId, pickedType.id, Math.round(x), Math.round(y), level, affixJson],
     );
     if (ins.rows && ins.rows.length && entry.world && entry.world.groundItems) {

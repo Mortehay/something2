@@ -20,6 +20,7 @@ import skillText from "./skillText.js";
 import itemUse from "./itemUse.js";
 import settingsKeys from "./settingsKeys.js";
 import lootFilter from "./lootFilter.js";
+import serverMessages from "./serverMessages.js";
 
-export const UK = Object.assign({}, data, content, affixes, extra1, extra2, extra3, extra4, party, preload, skillText, itemUse, settingsKeys, lootFilter, quests, panels, panels2, render, game, react);
-export const UK_AREAS = { affixes, itemUse, settingsKeys, lootFilter, extra1, extra2, extra3, extra4, party, preload, skillText, game, render, panels, panels2, quests, react, data, content };
+export const UK = Object.assign({}, data, content, affixes, extra1, extra2, extra3, extra4, party, preload, skillText, itemUse, settingsKeys, lootFilter, serverMessages, quests, panels, panels2, render, game, react);
+export const UK_AREAS = { affixes, itemUse, settingsKeys, lootFilter, serverMessages, extra1, extra2, extra3, extra4, party, preload, skillText, game, render, panels, panels2, quests, react, data, content };

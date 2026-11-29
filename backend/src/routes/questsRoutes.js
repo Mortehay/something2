@@ -21,6 +21,7 @@ const {
   abandonQuest,
   clearRewardPending,
   findQuest,
+  oweRewardAgain,
 } = require('../services/questsService.js');
 const { routeToTargets, routeToHunt, questTarget } = require('../services/questRoute.js');
 const { spireProgress } = require('../services/spireProgress.js');
@@ -146,12 +147,20 @@ function createQuestsRouter(pool, { dropRewardItem = async () => false, onLegacy
       // owed until the drop succeeds (see migration 1714440832000).
       let itemDelivered = false;
       if (result.completed && result.rewards && result.rewards.item) {
+        // CLAIM before dropping: clearing the pending flag is the claim (one atomic UPDATE), so a join that
+        // is delivering owed rewards at the same moment cannot drop the same item a second time. A drop that
+        // fails hands the claim back.
+        let claimed = false;
         try {
-          itemDelivered = await dropRewardItem(req.user.id, result.rewards.item, character.id);
-          if (itemDelivered) await clearRewardPending(pool, character.id, result.quest.id);
+          claimed = await clearRewardPending(pool, character.id, result.quest.id);
+          if (claimed) itemDelivered = await dropRewardItem(req.user.id, result.rewards.item, character.id);
         } catch (e) {
           console.error('quests: reward item delivery failed (kept pending):', e);
           itemDelivered = false;
+        }
+        if (claimed && !itemDelivered) {
+          await oweRewardAgain(pool, character.id, result.quest.id)
+            .catch((e) => console.error('quests: could not mark the reward as owed again:', e));
         }
       }
       // The kill path reads the legacy off the live player, so tell it now.

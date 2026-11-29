@@ -33,7 +33,9 @@ const LS_KEY = 'something2:minimapVisible';
 // M toggles the minimap. Ignore when a modifier is held (Shift+M is the dev
 // render-mode toggle), when focus is in a text field, and beside a paired
 // window, where the map is hidden and a toggle would only surface after closing.
-export function isMinimapToggleKey(e, paired) {
+// `typing`: a text field drawn on the game canvas has focus (no DOM target to see).
+export function isMinimapToggleKey(e, paired, typing = false) {
+  if (typing) return false;
   const isM = (e.key || '').toLowerCase() === 'm' || e.code === 'KeyM';
   if (!isM || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
   const tag = (e.target && e.target.tagName) || '';
@@ -132,11 +134,13 @@ export default function Minimap({ gameRef, tileColors }) {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (isMinimapToggleKey(e, pairedRef.current)) persistVisible(!visibleRef.current);
+      const game = gameRef && gameRef.current;
+      const typing = !!(game && game.isTextEntryFocused && game.isTextEntryFocused());
+      if (isMinimapToggleKey(e, pairedRef.current, typing)) persistVisible(!visibleRef.current);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [persistVisible]);
+  }, [persistVisible, gameRef]);
 
   // Keep a ref of `visible` for the keydown closure above.
   const visibleRef = useRef(visible);

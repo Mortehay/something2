@@ -1159,17 +1159,18 @@ test('a frame queued on a kicked socket does not touch the new session', async (
 
   const second = await h.socket(a.userId);
   second.send({ type: 'join', character_id: a.characterId, world_id: h.worldId });
+  // The join waits for the drop the old session is still running; the kick does not.
+  await b.client.next((m) => m.type === 'tradeEnded' && m.reason === `${a.name} left`);
+  await hold.release();
   await second.next('joined');
   a.live().x = b.live().x;
   a.live().y = b.live().y;
-  await b.client.next((m) => m.type === 'tradeEnded' && m.reason === `${a.name} left`);
 
   h.clock.offset += 3100;
   b.client.send({ type: 'tradeInvite', targetId: a.uid });
   await second.next('tradeInvited');
   second.send({ type: 'tradeRespond', accept: true });
   await second.state();
-  await hold.release();
   await sleep(100);
   second.send({ type: 'tradeGold', amount: 7 });
   await b.client.next((m) => m.type === 'tradeState' && m.theirs.gold === 7);
@@ -1188,8 +1189,9 @@ test('an invite queued on a kicked socket is not sent, nor one kicked during its
   await sleep(50);
   const second = await h.socket(a.userId);
   second.send({ type: 'join', character_id: a.characterId, world_id: h.worldId });
-  await second.next('joined');
+  await a.client.next('kicked'); // the join itself waits for the running drop
   await hold.release();
+  await second.next('joined');
   await sleep(100);
   assert.strictEqual(b.client.count('tradeInvited'), 0, 'queued behind the drop');
 
@@ -1200,8 +1202,9 @@ test('an invite queued on a kicked socket is not sent, nor one kicked during its
   await gate.reached;
   const third = await h.socket(a.userId);
   third.send({ type: 'join', character_id: a.characterId, world_id: h.worldId });
-  await third.next('joined');
+  await second.next('kicked');
   await gate.release();
+  await third.next('joined');
   await sleep(100);
   assert.strictEqual(b.client.count('tradeInvited'), 0, 'kicked during the lookup');
 });

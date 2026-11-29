@@ -25,6 +25,7 @@ import {
 } from "./buildGuide.js";
 import { selfSpeedMult, debuffHudEntries, resetSelfAura, newlyAppliedAuraNames } from "./auraDebuffs.js";
 import { aimVector, cursorToWorld } from "./aim.js";
+import { nearQuestGiver } from "../systems/questLogPanel.js";
 import { createInventory, applyJoined, applyEquipment, canEquipClient, typeOf, addItem, removeItem } from "./inventory.js";
 import { resolveDrop } from '../systems/inventoryPanel.js';
 import {
@@ -56,7 +57,7 @@ import { trapsFromFrame } from './worldTraps.js';
 import { addBlasts, pruneBlasts } from "./blasts.js";
 import { indexBuffVisuals, snapshotBuffs } from "./buffAuras.js";
 import { defaultFilterConfig } from "./lootFilter.js";
-import { newLootUi, applyHit as lootFilterApplyHit, handleKey as lootFilterKey, handleWheel as lootFilterWheel, ensureSelection as lootFilterEnsure } from "./lootFilterUi.js";
+import { newLootUi, applyHit as lootFilterApplyHit, blur as lootFilterBlur, handleKey as lootFilterKey, handleWheel as lootFilterWheel, ensureSelection as lootFilterEnsure } from "./lootFilterUi.js";
 import { indexStatusVisuals, shouldBreak, snapshotAmber, amberSheetFor, AMBER_FADE_MS } from "./amber.js";
 // Minimum gap between status-visuals refetches for an unknown amber variant.
 const STATUS_VISUALS_REFETCH_MS = 30000;
@@ -1422,6 +1423,7 @@ export class Game {
                     applyJoined(this.inventory, msg);
                     this.autoLoot = msg.autoLoot === true;
                     this._setLootFilter(msg.lootFilter, msg.lootFilterAffixes);
+                    this._flushLootFilter(); // edits made while the socket was down
                     this.gold = Number(msg.gold) || 0;
                     this.merchants = Array.isArray(msg.merchants) ? msg.merchants : [];
                     this.gemMerchants = Array.isArray(msg.gemMerchants) ? msg.gemMerchants : [];
@@ -1572,9 +1574,9 @@ export class Game {
                 },
                 onAdminResult: (msg) => { if (this._onAdminResult) this._onAdminResult(msg); },
                 onLootFilter: (msg) => this._setLootFilter(msg && msg.config),
-                onLootFilterRejected: (msg) => {
-                    if (this.showToast) this.showToast(t((msg && msg.message) || 'Could not save the filter'));
-                },
+                onLootFilterRejected: (msg) => this._onLootFilterRejected(msg),
+                // Pushed back off a guarded portal.
+                onPortalBlocked: (msg) => this._showToast(t((msg && msg.message) || 'Guards block the way.')),
                 onAdminGate: (msg) => {
                     this.adminGate = msg && typeof msg === 'object' ? msg : null;
                     for (const cb of [...(this._adminGateListeners || [])]) cb(this.adminGate);
@@ -2051,7 +2053,7 @@ export class Game {
     // answer for the frame it is drawing, not for the tick that follows.
     _anyPanelOpen() {
         return this.inventoryOpen === true || this.shopOpen === true || this.bankOpen === true
-            || this.tradeOpen === true || this.passiveTreeOpen === true;
+            || this.tradeOpen === true || this.passiveTreeOpen === true || this.lootFilterOpen === true;
     }
 
     // One repeat step, called from update(). Everything it decides lives in
@@ -2278,6 +2280,8 @@ export class Game {
             if (this.canvas) this.canvas.removeEventListener('auxclick', this._auxClickHandler);
         }
         this._cancelReconnect();
+        // Send a pending loot filter edit while the socket is still open (and drop its timer).
+        this._flushLootFilter();
         if (this.authorityClient) this.authorityClient.disconnect();
         if (this._audioMissTimer) clearInterval(this._audioMissTimer);
         if (this.audio) { this.audio.destroy(); this.audio = null; }
@@ -2321,13 +2325,17 @@ export class Game {
             this.streamer.update(cx, cy); // fire-and-forget; wanted-guard makes it safe
             const nowMs = performance.now();
             // Amber Stance: while sealed nothing moves and no input is sent. A
-            // fresh move press (not one held since before ready) breaks the seal.
+            // fresh move press (not one held since before the seal) breaks it. The
+            // latch is released by the raw keys: a panel hiding them is no release.
             if (this.amber) {
-                const held = inputVector(movementKeys(this));
-                if (held.dx === 0 && held.dy === 0) this._amberMoveLatched = false;
+                const raw = inputVector(this.keys);
+                if (raw.dx === 0 && raw.dy === 0) this._amberMoveLatched = false;
                 else if (!this._amberMoveLatched) {
-                    this._amberMoveLatched = true;
-                    this._amberInput('move');
+                    const held = inputVector(movementKeys(this));
+                    if (held.dx !== 0 || held.dy !== 0) {
+                        this._amberMoveLatched = true;
+                        this._amberInput('move');
+                    }
                 }
             }
             const keys = this.amber ? NO_KEYS : movementKeys(this);
@@ -2404,6 +2412,12 @@ export class Game {
         if (next && prevSelf && next.a !== prevSelf.a) this._amberBrokeFor = null;
         this.amber = next;
         if (this.player) this.player.amber = next;
+        // A new seal: a movement key already held (portal entered while holding W)
+        // is not a fresh press and must not break it.
+        if (next && (!prevSelf || next.a !== prevSelf.a)) {
+            const held = inputVector(this.keys);
+            this._amberMoveLatched = held.dx !== 0 || held.dy !== 0;
+        }
         if (next) this._amberWantVariant(next.v);
         const selfId = this.localUserId;
         if (selfId != null) {
@@ -2978,6 +2992,7 @@ export class Game {
                 characterClass: this.characterClass || null,
                 pickChoices: this.questPickChoices || {},
                 questTab: this.questTab || 'all',
+                nearQuestGiver: this._nearQuestGiver(),
                 trackedQuestKey: this.trackedQuestKey || null,
                 // SOMET-493. `enabled` false short-circuits the whole pass in
                 // RenderSystem, so a player who never turns it on pays one
@@ -3061,7 +3076,7 @@ export class Game {
     // at a fixed CSS offset while the canvas scales with the window, so the
     // overlap is worst in a window and hides at large fullscreen sizes.
     isHudClearWindowOpen() {
-        return this.isPairedWindowOpen() || this.passiveTreeOpen === true;
+        return this.isPairedWindowOpen() || this.passiveTreeOpen === true || this.lootFilterOpen === true;
     }
 
     // True when a window OTHER than `except` is open. Windows do not stack or
@@ -3445,6 +3460,8 @@ export class Game {
         // applying it would undo those edits mid-click, so a stale echo is dropped; the next send
         // brings its own echo.
         const stale = this._lfEditSeq !== this._lfSentSeq;
+        // The last config the server accepted: what a refused save falls back to.
+        if (config && Array.isArray(config.presets) && config.presets.length) st.saved = config;
         if (!stale && config && typeof config === 'object' && Array.isArray(config.presets) && config.presets.length) {
             st.config = config;
             st.version += 1;
@@ -3469,9 +3486,45 @@ export class Game {
         if (this._lfTimer) { clearTimeout(this._lfTimer); this._lfTimer = null; }
         if (this._lfEditSeq === this._lfSentSeq) return;
         if (this.authorityClient && typeof this.authorityClient.sendLootFilter === 'function') {
-            this._lfSentSeq = this._lfEditSeq;
-            this.authorityClient.sendLootFilter(this.lootFilterState.config);
+            // A dead socket drops the frame: the edit stays pending and goes out
+            // after the next join.
+            if (this.authorityClient.sendLootFilter(this.lootFilterState.config) !== false) {
+                this._lfSentSeq = this._lfEditSeq;
+            }
         }
+    }
+
+    _onLootFilterRejected(msg) {
+        const message = (msg && msg.message) || 'Could not save the filter';
+        this._showToast(t(message));
+        // A newer edit is still waiting to be sent: it gets its own answer.
+        if (this._lfEditSeq !== this._lfSentSeq) return;
+        // The server's own failure, not a bad config: keep the edit and resend later.
+        if (message === 'Could not save the filter') {
+            this._lfSentSeq = this._lfEditSeq - 1;
+            return;
+        }
+        // This config can never be saved: go back to the last one the server took.
+        const st = this.lootFilterState;
+        if (!st.saved) return;
+        st.config = st.saved;
+        st.version += 1;
+        if (this.lootUi) lootFilterEnsure(this);
+    }
+
+    // True while a text field drawn on the canvas owns the keyboard (Minimap reads it).
+    isTextEntryFocused() {
+        return !!((this.lootFilterOpen && this.lootUi && this.lootUi.focus)
+            || (this.passiveTreeOpen && this.passiveSearchFocused)
+            || (this.tradeOpen && this.tradeGoldField && this.tradeGoldField.focused));
+    }
+
+    // Close enough to a quest giver for the server to let a quest be taken or handed in?
+    _nearQuestGiver() {
+        if (!this.player) return false;
+        return nearQuestGiver(this.questGivers,
+            this.player.x + (this.player.width || 64) / 2,
+            this.player.y + (this.player.height || 64) / 2);
     }
 
     openLootFilter() {
@@ -3494,6 +3547,9 @@ export class Game {
     _lootShowAllHeld() {
         const binds = this.keybinds || DEFAULT_KEYBINDS;
         const bound = String((binds.showLoot !== undefined ? binds.showLoot : DEFAULT_KEYBINDS.showLoot) || '').toLowerCase().trim();
+        // Settings store "space"; keydown records the key itself, ' '.
+        const raw = String(binds.showLoot || '').toLowerCase();
+        if (raw === ' ' || bound === 'space' || bound === 'spacebar') return !!this.keys[' '];
         return bound !== '' && !!this.keys[bound];
     }
 
@@ -5042,6 +5098,15 @@ export class Game {
             this.keys[key] = true;
             if (cyrillicMapped) this.keys[cyrillicMapped] = true;
             if (codeKey) this.keys[codeKey] = true;
+            if (this.amber) {
+                const v = inputVector({ [key]: true, [codeKey]: true });
+                if (v.dx !== 0 || v.dy !== 0) {
+                    // Auto-repeat means the key was held from before (a page that
+                    // only now hears it); a new key beside a held one is a fresh press.
+                    if (e.repeat) this._amberMoveLatched = true;
+                    else if (this._amberMoveLatched && movementKeys(this) === this.keys) this._amberInput('move');
+                }
+            }
             // Alt would otherwise move focus to the browser's menu bar on release.
             if (key === 'alt' && typeof e.preventDefault === 'function') e.preventDefault();
 
@@ -5124,7 +5189,7 @@ export class Game {
             if (this.state === 'playing' && this.chunked && !e.repeat) {
                 for (let s = 1; s <= 9; s++) {
                     if (matchesBind(`slot${s}`, `${s}`)) {
-                        if (!this.skillsOpen && !this.shopOpen && !this.bankOpen && !this.tradeOpen && !this.passiveTreeOpen && !this.questLogOpen && !this.achievementsOpen && !this.buildGuideOpen) {
+                        if (!this.skillsOpen && !this.shopOpen && !this.bankOpen && !this.tradeOpen && !this.passiveTreeOpen && !this.questLogOpen && !this.achievementsOpen && !this.buildGuideOpen && !this.lootFilterOpen) {
                             this._activateHotbarSkill(s);
                             if (typeof e.preventDefault === 'function') e.preventDefault();
                             return;
@@ -5145,7 +5210,8 @@ export class Game {
                 } else if (this.achievementsOpen) {
                     this.closeAchievements();
                 } else if (this.lootFilterOpen) {
-                    this.closeLootFilter();
+                    if (this.lootUi && this.lootUi.picker) { this.lootUi.picker = null; this.lootUi.focus = null; }
+                    else this.closeLootFilter();
                 } else if (this.questLogOpen) {
                     this.closeQuestLog();
                 } else if (this.skillsOpen) {
@@ -5484,7 +5550,7 @@ export class Game {
                 let hit = null;
                 for (const a of areas) if (x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h) hit = a;
                 if (hit) lootFilterApplyHit(this, hit);
-                else if (this.lootUi.focus === 'search') this.lootUi.focus = null;
+                else lootFilterBlur(this);
                 return;
             }
 
@@ -5704,7 +5770,7 @@ export class Game {
             if (e.button !== 0) {
                 for (let slot = 1; slot <= 9; slot++) {
                     if (matchesThisMouse(`slot${slot}`, `${slot}`)) {
-                        if (!this.skillsOpen && !this.shopOpen && !this.bankOpen && !this.tradeOpen && !this.passiveTreeOpen && !this.inventoryOpen && !this.gemShopOpen) {
+                        if (!this.skillsOpen && !this.shopOpen && !this.bankOpen && !this.tradeOpen && !this.passiveTreeOpen && !this.inventoryOpen && !this.gemShopOpen && !this.lootFilterOpen) {
                             if (typeof e.preventDefault === 'function') e.preventDefault();
                             this._activateHotbarSkill(slot);
                             return;

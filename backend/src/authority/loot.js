@@ -228,7 +228,7 @@ async function commitCreatureDeath(pool, entry, creatureId, {
 // is left is the killer's XP. `killed` is the sim's snapshot (takeKilled), null on a
 // repeat report. `xp` is a fixed reward; left null, the level formula applies. Returns
 // commitCreatureDeath's shape, or null when there is nobody to pay.
-async function commitRowlessKill(pool, entry, killed, { killerUserId = null, xp = null } = {}) {
+async function commitRowlessKill(pool, entry, killed, { killerUserId = null, xp = null, capFixed = null } = {}) {
   const killerCharacterId = killerUserId == null
     ? null
     : ((entry.world.getPlayer(killerUserId) || {}).characterId ?? null);
@@ -240,9 +240,14 @@ async function commitRowlessKill(pool, entry, killed, { killerUserId = null, xp 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const baseAmount = xp != null
+    let baseAmount = xp != null
       ? xp
       : xpForKill(Number(killed.level) || 1, (await loadProgression(client, killerCharacterId)).level);
+    // A dungeon boss share is capped at what that boss would be worth at the receiver's own level, so a very
+    // low character landing one hit does not take a high floor's reward.
+    if (xp != null && capFixed != null) {
+      baseAmount = Math.min(xp, dungeonBossXp(capFixed, (await loadProgression(client, killerCharacterId)).level));
+    }
     const amount = withXpBoon(entry, killerUserId, baseAmount, boon);
     const award = await awardXp(client, killerCharacterId, amount, 'kill');
     await client.query('COMMIT');
@@ -286,14 +291,14 @@ function shareBossXp(xp, damagers, killerUserId, isPresent) {
 // one member's failure costs the others nothing. Every commitRowlessKill reads its
 // player's character before its first await, so all of them see the world as it stood
 // at the kill. Returns the shares that were paid.
-async function commitBossXp(pool, entry, killed, { killerUserId = null, xp = 0 } = {}) {
+async function commitBossXp(pool, entry, killed, { killerUserId = null, xp = 0, capFixed = null } = {}) {
   if (!killed) return [];
   const shares = shareBossXp(xp, killed.damagers, killerUserId, (id) => {
     const player = entry.world.getPlayer(id);
     return !!player && player.characterId != null;
   });
   const settled = await Promise.allSettled(shares.map((share) => commitRowlessKill(pool, entry, killed, {
-    killerUserId: share.userId, xp: share.xp,
+    killerUserId: share.userId, xp: share.xp, capFixed,
   })));
   for (const s of settled) if (s.status === 'rejected') console.error('boss xp share failed:', s.reason);
   return settled.filter((s) => s.status === 'fulfilled' && s.value).map((s) => s.value);
@@ -548,8 +553,8 @@ function wildGearCapFor(creatureLevel) {
 
 // How many required levels below the best eligible bracket wild gear may still drop from.
 const WILD_GEAR_BAND = 30;
-// How many of a player's own recent drops are remembered (see dropItem / questsOwnDrop).
-const OWN_DROPS_MAX = 500;
+// How many player-dropped ground item ids a world remembers unless the entry says otherwise (see dropItem).
+const PLAYER_DROPS_MAX = 5000;
 
 // `now` is injectable so the backoff is testable without timers or sleeping.
 async function claimItem(pool, entry, userId, characterId, groundItemId, { now = Date.now } = {}) {
@@ -728,7 +733,11 @@ async function claimItem(pool, entry, userId, characterId, groundItemId, { now =
       soulbound: soulbound === true,
       affixes: Array.isArray(affixes) ? affixes : [],
     };
-    if (p && p.inv) p.inv.items.push({ ...granted });
+    // Only into the bag of the character the row was granted to: the session may have been replaced by
+    // another character of the account while the claim was in flight.
+    if (p && p.inv && (p.characterId == null || characterId == null || Number(p.characterId) === Number(characterId))) {
+      p.inv.items.push({ ...granted });
+    }
     entry.claiming.delete(groundItemId);
     // The whole instance goes back, not just id/typeId/quantity: the caller sends it to the
     // client as `picked`, and a bare triple made the client show every pickup as a plain
@@ -981,11 +990,13 @@ async function dropItem(pool, entry, userId, characterId, itemId, { ttlMs = 1800
     if (exp <= now) p.dropGrace.delete(id);
   }
   p.dropGrace.set(r.rows[0].id, now + graceMs);
-  // Remembered for the rest of the session (bounded): taking back what you dropped yourself must not
-  // count as "collecting an item" for a quest (drop 8 things, pick up 8 things, claim the reward).
-  if (!p.ownDrops) p.ownDrops = new Set();
-  p.ownDrops.add(r.rows[0].id);
-  if (p.ownDrops.size > OWN_DROPS_MAX) p.ownDrops.delete(p.ownDrops.values().next().value);
+  // Remembered on the world (bounded): picking up anything a player dropped must not count as "collecting
+  // an item" for a quest, whether the same player takes it back or somebody else does.
+  if (!entry.playerDrops) entry.playerDrops = new Set();
+  entry.playerDrops.add(r.rows[0].id);
+  if (entry.playerDrops.size > (entry.playerDropsMax || PLAYER_DROPS_MAX)) {
+    entry.playerDrops.delete(entry.playerDrops.values().next().value);
+  }
   p.inv.items = p.inv.items.filter((it) => it.id !== itemId);
   return { ok: true, item: r.rows[0] };
 }

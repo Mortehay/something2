@@ -35,6 +35,7 @@ const skillLeveling = require('../services/skillLeveling.js');
 const { levelOf: enchantLevelOf } = require('../services/enchant.js');
 const skillBalance = require('./skillBalance.js');
 const skillEffectsApply = require('./skillEffectsApply.js');
+const { mayHit } = skillEffectsApply;
 const skillSynergy = require('./skillSynergy.js');
 const amber = require('./amber.js');
 
@@ -207,6 +208,13 @@ function weaponDamage(p, w) {
   return w.damage * mult * elementDamageMult(p.stats, w.element) * shape * debuffDamageMult(p)
     * skillBalance.rollCrit(p, { weapon: w });
 }
+
+// How far past a skill's range a cast's target point may be before it is pulled back. The
+// client clamps from the player's top-left corner, not the centre (up to ~45 px), and its
+// predicted position runs a little ahead of the server's.
+const TARGET_RANGE_SLACK_PX = 150;
+// Life Transfusion reaches this far for an ally.
+const TRANSFUSE_RADIUS = 400;
 
 // SOMET-495. The passive tree's `damage` grants, as a PER-ELEMENT multiplier.
 //
@@ -1016,11 +1024,11 @@ class World {
         p._auraBuffAcc = (p._auraBuffAcc || 0) + dt;
         if (p._auraBuffAcc >= 1) {
           p._auraBuffAcc -= 1;
-          const dmg = Math.max(1, Math.round(aura.dps * (p.stats.spellMult || 1)
-            * elementDamageMult(p.stats, aura.element) * debuffDamageMult(p)));
+          // aura.dmg was fixed at cast time (level, attribute, skill level), see castSkill.
+          const dmg = Math.max(1, Math.round((aura.dmg || 0) * debuffDamageMult(p)));
           credit(this.creatures.applyMeleeArc(
             p.x + p.width / 2, p.y + p.height / 2, 1, 0, aura.radius, Math.PI * 2,
-            dmg, aura.element, this.now, p.userId,
+            dmg, aura.element, this.now, p.userId, null, charmerOf(p, this.now) ?? p.userId,
           ), p.userId);
         }
       }
@@ -1040,17 +1048,18 @@ class World {
       if (t.kind === 'tar') {
         // A tar pool slows everything standing in it until it dries.
         for (const c of this.creatures.all()) {
-          if (dist(c, t) <= t.radius) {
+          if (mayHit(c, t.ownerId) && dist(c, t) <= t.radius) {
             applyEffect(c, CHILL, { durationMs: 600, magnitude: 0.25, sourceId: t.ownerId, now: this.now });
           }
         }
         alive.push(t);
         continue;
       }
-      const near = this.creatures.all().filter((c) => dist(c, t) <= t.triggerRadius);
+      const near = this.creatures.all().filter((c) => mayHit(c, t.ownerId) && dist(c, t) <= t.triggerRadius);
       if (near.length === 0) { alive.push(t); continue; }
       const owner = this.players.get(t.ownerId);
-      const mult = owner ? (owner.stats.spellMult || 1) * debuffDamageMult(owner) : 1;
+      // t.damage already carries level, attribute, element and skill level (castSkill).
+      const mult = owner ? debuffDamageMult(owner) : 1;
       if (t.kind === 'bear') {
         for (const c of near) {
           applyStun(c, 4000, this.now);
@@ -1059,8 +1068,8 @@ class World {
           }
         }
       } else if (t.kind === 'explosive') {
-        const dmg = Math.max(1, Math.round(t.damage * mult * (owner ? elementDamageMult(owner.stats, 'fire') : 1)));
-        for (const id of this.creatures.applyMeleeArc(t.x, t.y, 1, 0, t.radius, Math.PI * 2, dmg, 'fire', this.now, t.ownerId)) {
+        const dmg = Math.max(1, Math.round(t.damage * mult));
+        for (const id of this.creatures.applyMeleeArc(t.x, t.y, 1, 0, t.radius, Math.PI * 2, dmg, 'fire', this.now, t.ownerId, null, t.ownerId)) {
           killed.push({ id, killerUserId: t.ownerId });
         }
       }
@@ -1070,14 +1079,14 @@ class World {
   }
 
   // Skills that lay something on the ground, mark enemies or heal an ally.
-  _castSpecial(p, spec, targetX, targetY) {
+  _castSpecial(p, spec, targetX, targetY, damage = 0) {
     if (amber.isSealed(p, this.now)) return;
     if (spec.trap) {
       const mine = this.traps.filter((t) => t.ownerId === p.userId);
       if (mine.length >= 3) this.traps.splice(this.traps.indexOf(mine[0]), 1);
       const base = { ownerId: p.userId, x: targetX, y: targetY, kind: spec.trap, expiresAt: this.now + 60000 };
-      if (spec.trap === 'bear') Object.assign(base, { triggerRadius: 60, damage: 30 });
-      else if (spec.trap === 'explosive') Object.assign(base, { triggerRadius: 60, radius: 130, damage: 45 });
+      if (spec.trap === 'bear') Object.assign(base, { triggerRadius: 60, damage });
+      else if (spec.trap === 'explosive') Object.assign(base, { triggerRadius: 60, radius: 130, damage });
       else Object.assign(base, { radius: 120, expiresAt: this.now + 12000 });
       this.traps.push(base);
     }
@@ -1085,20 +1094,14 @@ class World {
       const px = p.x + p.width / 2;
       const py = p.y + p.height / 2;
       for (const c of this.creatures.all()) {
-        if (Math.hypot(c.x + CREATURE_SIZE / 2 - px, c.y + CREATURE_SIZE / 2 - py) <= spec.mark.radius) {
+        if (mayHit(c, p.userId) && Math.hypot(c.x + CREATURE_SIZE / 2 - px, c.y + CREATURE_SIZE / 2 - py) <= spec.mark.radius) {
           applyEffect(c, MARKED, { durationMs: spec.mark.ms, magnitude: spec.mark.vuln, sourceId: p.userId, now: this.now });
         }
       }
     }
     if (spec.transfuse) {
-      // Life Transfusion: pay a share of your life to restore the nearest ally.
-      let best = null;
-      let bestD = 400;
-      for (const o of this.players.values()) {
-        if (o === p || o.hp <= 0) continue;
-        const d = Math.hypot(o.x - p.x, o.y - p.y);
-        if (d < bestD) { best = o; bestD = d; }
-      }
+      // Life Transfusion: pay a share of your life to restore the nearest wounded ally.
+      const best = this._transfuseTarget(p);
       if (best) {
         const price = Math.round(p.maxHp * spec.transfuse);
         if (p.hp > price + 1) {
@@ -1107,6 +1110,20 @@ class World {
         }
       }
     }
+  }
+
+  // The nearest wounded ally within reach, or null. An ally is a party-mate (a bare World with
+  // no PartyManager has no notion of sides, so anyone else counts there).
+  _transfuseTarget(p) {
+    let best = null;
+    let bestD = TRANSFUSE_RADIUS;
+    for (const o of this.players.values()) {
+      if (o === p || !(o.hp > 0) || !(o.hp < o.maxHp)) continue;
+      if (this.parties && !this.parties.sameParty(p.userId, o.userId)) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      if (d < bestD) { best = o; bestD = d; }
+    }
+    return best;
   }
 
   // Tick creatures with the live players (aggro/chase/contact damage). Death
@@ -1358,7 +1375,7 @@ class World {
         // position -- the owner may have moved, turned, respecced or died.
         const killed = this.creatures.applyMeleeArc(
           v.x, v.y, v.nx, v.ny, v.reach, v.arc,
-          v.damage * seconds, v.element, this.now, v.ownerId,
+          v.damage * seconds, v.element, this.now, v.ownerId, null, v.ownerId,
         );
         for (const id of killed) kills.push({ id, killerUserId: v.ownerId });
       }
@@ -1480,7 +1497,7 @@ class World {
       // as it was.
       const {
         hit: creatureTargets, blocked: blockedTargets,
-      } = this.creatures.meleeArcScan(cx, cy, nx, ny, reach, arc, pacifiedFrom);
+      } = this.creatures.meleeArcScan(cx, cy, nx, ny, reach, arc, pacifiedFrom ?? userId);
       // Slice C (SOMET-160): where each impact happened. Captured HERE, before
       // applyMeleeArc, for exactly the reason creatureTargets is -- a
       // one-shot kill removes the creature, and reading its position
@@ -1518,7 +1535,8 @@ class World {
       const blockedAt = [];
       for (const id of blockedTargets) {
         const c = this.creatures.get(id);
-        if (c) {
+        // Your own pet is skipped silently: no shield glint on your own wolf.
+        if (c && c.charmOwnerUserId !== userId) {
           blockedAt.push(blockedImpact(
             id, c.x + CREATURE_SIZE / 2, c.y + CREATURE_SIZE / 2, -nx, -ny,
             bodyLift(CREATURE_SIZE, 'middle'),
@@ -1531,7 +1549,7 @@ class World {
         // than folded into weaponDamage above so the bonus is mitigated by the
         // AUGMENT's element, not the weapon's.
         augment,
-        pacifiedFrom,
+        pacifiedFrom ?? userId,
         // SOMET-495: the tree's on-hit riders, applied to every creature the
         // arc reaches, beside the element's own rider.
         hitStatuses,
@@ -1795,6 +1813,13 @@ class World {
       p._channelTicks = 0;
       return { ok: false, kills: [], reason: 'amber', error: 'Sealed in amber' };
     }
+    // The dead do not cast, and neither does anyone stunned, silenced or shock-interrupted:
+    // the same canAct gate a weapon attack passes. Refused before anything is spent.
+    if (p.hp <= 0 || !canAct(p, this.now)) {
+      p._channelSkillId = null;
+      p._channelTicks = 0;
+      return { ok: false, kills: [], reason: p.hp <= 0 ? 'dead' : 'interrupted' };
+    }
     const skill = getSkillById(skillId);
     // A skill must be LEARNED. ownedGems is the server's record of what this character
     // bought (loaded at join); a player without it loaded (a test, a failed read) is not
@@ -1844,21 +1869,28 @@ class World {
       pendingShift = shift;
     }
 
-    // Channeled skills: track continuous ticks and calculate ramping intensity
-    let channelStack = 0;
-    if (skill.channeled) {
-      const now = this.now;
-      if (p._channelSkillId === skill.id && (now - (p._lastChannelAt || 0)) <= 600) {
-        p._channelTicks = (p._channelTicks || 0) + 1;
-      } else {
-        p._channelSkillId = skill.id;
-        p._channelTicks = 0;
+    // The aimed point is held to the skill's range (the client clamps the same way, so an
+    // honest cast is untouched). A range-less melee / spell takes the client's own default.
+    const maxRange = Number(skill.range) || (skill.type === 'melee' ? 55 : (skill.type === 'buff' ? 0 : 220));
+    if (maxRange > 0 && Number.isFinite(targetX) && Number.isFinite(targetY)) {
+      const ox = p.x + p.width / 2, oy = p.y + p.height / 2;
+      const d = Math.hypot(targetX - ox, targetY - oy);
+      const limit = maxRange + TARGET_RANGE_SLACK_PX;
+      if (d > limit) {
+        targetX = ox + ((targetX - ox) * limit) / d;
+        targetY = oy + ((targetY - oy) * limit) / d;
       }
-      p._lastChannelAt = now;
-      channelStack = Math.min(8, Math.floor(p._channelTicks / 2));
-    } else {
-      p._channelSkillId = null;
-      p._channelTicks = 0;
+    }
+
+    // Channeled skills: continuous ticks ramp the intensity. Only worked out here; it is
+    // RECORDED once the cast is accepted, so refused (cooling down) casts ramp nothing.
+    let channelStack = 0;
+    let channelTicks = 0;
+    if (skill.channeled) {
+      if (p._channelSkillId === skill.id && (this.now - (p._lastChannelAt || 0)) <= 600) {
+        channelTicks = (p._channelTicks || 0) + 1;
+      }
+      channelStack = Math.min(8, Math.floor(channelTicks / 2));
     }
 
     // Calculate resource cost (ramping for channeled skills)
@@ -1907,11 +1939,24 @@ class World {
       return { ok: false, kills: [], reason: 'hp' };
     }
 
+    // Life Transfusion with nobody to give it to, or too little life to give, costs nothing:
+    // no life, no cooldown. ('requirements_unmet' is a refusal the player is told about.)
+    const transfuse = skill.type === 'buff' && skillBalance.BUFFS[skill.id] && skillBalance.BUFFS[skill.id].transfuse;
+    if (transfuse) {
+      let error = null;
+      if (!this._transfuseTarget(p)) error = 'No wounded ally nearby';
+      else if (p.hp - cost <= Math.round(p.maxHp * transfuse) + 1) error = 'Not enough life to transfuse';
+      if (error) return { ok: false, kills: [], reason: 'requirements_unmet', error };
+    }
+
     // The cooldown lives here too: the client's timer is a courtesy, not the rule.
     // Taken only once the cast is affordable, so a refused cast never locks the skill.
     if (!skillBalance.takeCooldown(p, skill, this.now)) {
       return { ok: false, kills: [], reason: 'cooldown' };
     }
+    p._channelSkillId = skill.channeled ? skill.id : null;
+    p._channelTicks = channelTicks;
+    if (skill.channeled) p._lastChannelAt = this.now;
 
     // The conditional damage nodes read the pools as they were BEFORE this cast paid
     // for itself: "mana nearly full" must not be defeated by the cast's own cost.
@@ -1963,7 +2008,9 @@ class World {
     if (pendingShift) {
       // Out of the old shape, into the one this skill needs (or back to human for a spell). The
       // shift is free: the cast itself has been paid for.
-      for (const [id, bf] of [...(p.buffs || [])]) if (bf.fx && bf.fx.form) skillBalance.removeBuff(p, id);
+      for (const [id, bf] of [...(p.buffs || [])]) {
+        if (bf.fx && bf.fx.form) skillBalance.removeBuff(p, id, { swapping: !!pendingShift.to });
+      }
       if (pendingShift.to) {
         const formId = skillSynergy.FORM_SKILL_IDS[pendingShift.to];
         const formLvl = (p.skillLevels && p.skillLevels.get(formId)) || 0;
@@ -2017,7 +2064,15 @@ class World {
         (isSpin ? TAU : Math.PI * 0.75) + (rules.meleeArcBonus || 0)));
       // The same target set applyMeleeArc resolves, read before it can
       // remove a kill.
-      for (const id of this.creatures.meleeArcTargets(px, py, nx, ny, reach, arc, pacifiedFrom)) {
+      // Flowing Strike strikes THROUGH: its dash is longer than its reach, so a blow from the
+      // departure point misses what it passes. It hits all around the middle of the path instead.
+      const endX = p.x + p.width / 2, endY = p.y + p.height / 2;
+      const through = skill.id === 'mnk_flowing_strike' && (endX !== px || endY !== py);
+      const hx = through ? (px + endX) / 2 : px;
+      const hy = through ? (py + endY) / 2 : py;
+      const swing = through ? TAU : arc;
+      const arcExclude = pacifiedFrom ?? userId;
+      for (const id of this.creatures.meleeArcTargets(hx, hy, nx, ny, reach, swing, arcExclude)) {
         const c = this.creatures.get(id);
         if (c) struck.push(strike(c));
       }
@@ -2026,27 +2081,28 @@ class World {
         ? { damageMult: (c) => fxc.damageMult(c), pierce: fxc.pierce } : null;
       for (let h = 0; h < hitCount; h++) {
         const killed = this.creatures.applyMeleeArc(
-          px, py, nx, ny, reach, arc, damage, element, this.now + h * 40, userId,
-          null, pacifiedFrom, skillHitStatuses, meleeOpts
+          hx, hy, nx, ny, reach, swing, damage, element, this.now + h * 40, userId,
+          null, arcExclude, skillHitStatuses, meleeOpts
         );
         for (const kid of killed) {
           if (!kills.some(k => k.id === kid)) kills.push({ id: kid, killerUserId: userId });
         }
       }
       dealtTotal += damage * hitCount * struck.length;
-      area = { x: px, y: py, radius: reach };
+      area = { x: hx, y: hy, radius: reach };
       // Enemy players in the same arc (party-mates are skipped inside).
-      dealtTotal += this._skillHitPlayers(p, px, py, (ox, oy, o) => inArc(px, py, nx, ny, ox, oy, reach, arc, hitRadius(o)),
+      dealtTotal += this._skillHitPlayers(p, hx, hy, (ox, oy, o) => inArc(hx, hy, nx, ny, ox, oy, reach, swing, hitRadius(o)),
         hitCount, damage, element, skillHitStatuses, pacifiedFrom, fxc);
       // The lingering wave (Afterimage): a melee skill leaves the ground it swept
       // burning for a short while, like the weapon swing does. A channel is
       // excluded -- it casts every 200ms and would only churn the wave cap.
       if (!skill.channeled && rules.meleeWaveShare > 0) {
-        this._spawnWave(p, px, py, nx, ny, reach, arc, null, {
+        this._spawnWave(p, hx, hy, nx, ny, reach, swing, null, {
           damage: damage * rules.meleeWaveShare, element,
         });
       }
-      p.hp = Math.min(p.maxHp || 100, p.hp + skillBalance.leechHeal(p, skill, damage));
+      // Leech needs something to leech from: a miss heals nothing.
+      if (dealtTotal > 0) p.hp = Math.min(p.maxHp || 100, p.hp + skillBalance.leechHeal(p, skill, damage));
     } else if (skill.type === 'magic' || skill.type === 'debuff') {
       // "+N projectiles" cannot spawn a projectile for an instant skill, so for a
       // skill that is fired (skill.projectile) it is N more hits of the same size.
@@ -2065,6 +2121,7 @@ class World {
         const maxRange = Math.max(120, Number(skill.range) || 440);
 
         for (const c of this.creatures.all()) {
+          if (!mayHit(c, userId, pacifiedFrom)) continue;
           const cx = c.x + CREATURE_SIZE / 2;
           const cy = c.y + CREATURE_SIZE / 2;
           const tdx = cx - px;
@@ -2077,7 +2134,7 @@ class World {
             if (angleDiff > Math.PI) angleDiff = 2 * Math.PI - angleDiff;
 
             // In cone (within +/- 40 deg) OR point-blank in front of caster (dist <= 85)
-            if (angleDiff <= 0.70 || dist <= 85) {
+            if ((angleDiff <= 0.70 || dist <= 85) && hasLineOfSight(this.map, px, py, cx, cy)) {
               struck.push(strike(c));
               let diedHere = false;
               const hitDamage = damage * fxc.damageMult(c);
@@ -2090,7 +2147,10 @@ class World {
                   break;
                 }
               }
-              if (!diedHere) applyHitStatuses(c, skillHitStatuses, this.now, userId);
+              if (!diedHere) {
+                if (!c.bossTier) applyElementEffect(c, element, this.now, userId); // bosses keep their control immunity
+                applyHitStatuses(c, skillHitStatuses, this.now, userId);
+              }
             }
           }
         }
@@ -2112,6 +2172,7 @@ class World {
 
         for (let h = 0; h < volleyHits; h++) {
           for (const c of this.creatures.all()) {
+            if (!mayHit(c, userId, pacifiedFrom)) continue;
             const cx = c.x + CREATURE_SIZE / 2;
             const cy = c.y + CREATURE_SIZE / 2;
             const dist = Math.hypot(cx - aoeCenterX, cy - aoeCenterY);
@@ -2123,6 +2184,7 @@ class World {
               if (died && !kills.some(k => k.id === c.id)) {
                 kills.push({ id: c.id, killerUserId: userId });
               } else if (!died && h === 0) {
+                if (!c.bossTier) applyElementEffect(c, element, this.now, userId); // bosses keep their control immunity
                 applyHitStatuses(c, skillHitStatuses, this.now, userId);
               }
             }
@@ -2136,13 +2198,23 @@ class World {
           volleyHits, damage, element, skillHitStatuses, pacifiedFrom, fxc);
       }
 
-      p.hp = Math.min(p.maxHp || 100, p.hp + skillBalance.leechHeal(p, skill, damage));
+      if (dealtTotal > 0) p.hp = Math.min(p.maxHp || 100, p.hp + skillBalance.leechHeal(p, skill, damage));
     } else if (skill.type === 'buff') {
       // What a buff does is data (skillBalance.BUFFS); a buff skill with no entry
       // only registers a marker.
       if (!skillBalance.castUnknownBuff(p, skill, this.now)) {
         const special = skillBalance.castBuff(p, skill, this.now, levelMult);
-        if (special) this._castSpecial(p, special, targetX, targetY);
+        // A trap or an aura hurts like a damaging skill of the same level and cooldown:
+        // the same curve, weapon share, attribute, element and tree / skill-level multipliers.
+        const power = (el) => baseDamage * baseMult * skillBalance.skillElementMult(p.stats, el) * nodeMult;
+        const running = p.buffs && p.buffs.get(skill.id);
+        const aura = running && running.fx && running.fx.aura;
+        // An aura's cast budget is spread over the seconds it burns.
+        if (aura) running.fx.aura = { ...aura, dmg: power(aura.element) / (running.durationMs / 1000) };
+        if (special) {
+          const trapElement = special.trap === 'explosive' ? 'fire' : element;
+          this._castSpecial(p, special, targetX, targetY, special.trap ? Math.round(power(trapElement)) : 0);
+        }
       }
     }
 
@@ -2287,6 +2359,7 @@ class World {
           const blast = Math.max(1, Math.round(40 * (p.stats.spellMult || 1)));
           for (const id of this.creatures.applyMeleeArc(
             p.x + p.width / 2, p.y + p.height / 2, 1, 0, 160, Math.PI * 2, blast, 'shadow', this.now, p.userId,
+            null, p.userId,
           )) this._extraKills.push({ id, killerUserId: p.userId });
           continue;
         }

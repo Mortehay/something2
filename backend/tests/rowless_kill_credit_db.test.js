@@ -415,16 +415,21 @@ test('a dungeon boss pays its xp_reward, its escort pays by level', { skip }, as
       const beforeK = await r.experience(killer.characterId);
       await swing(member, boss);
       await killingSwing(killer, boss);
-      const share = Math.floor(reward / 2);
+      // Each share is capped at what this boss would pay at the receiver's own level.
+      const level = async (id) => Number((await r.pool.query('SELECT level FROM player_progression WHERE character_id = $1', [id])).rows[0]?.level || 1);
+      const half = Math.floor(reward / 2);
+      const memberGets = Math.min(half, dungeonBossXp(rowReward, await level(member.characterId)));
+      const killerGets = Math.min(reward - half, dungeonBossXp(rowReward, await level(killer.characterId)));
+      assert.ok(memberGets < half, 'fixture premise: a low-level member is capped');
       await until('both shares', async () => (await r.experience(member.characterId)) > beforeM && (await r.experience(killer.characterId)) > beforeK);
-      assert.equal(await r.experience(member.characterId), beforeM + share);
-      assert.equal(await r.experience(killer.characterId), beforeK + reward - share);
+      assert.equal(await r.experience(member.characterId), beforeM + memberGets);
+      assert.equal(await r.experience(killer.characterId), beforeK + killerGets);
       await until('the killer quest credit', async () => (await killerBoss()) === 1);
       // 279595e7: a boss kill advances the quests of everyone who damaged it, not just the killer.
       await until('the member quest credit', async () => (await memberBoss()) === 1);
 
       await r.handle._onCreatureDeath(killer.entry, boss.id, killer.userId);
-      assert.equal(await r.experience(killer.characterId), beforeK + reward - share, 'a repeat report pays nothing');
+      assert.equal(await r.experience(killer.characterId), beforeK + killerGets, 'a repeat report pays nothing');
       r.noCommitErrors();
     });
   }, { prefix: 'zzRowlessDungeon' });

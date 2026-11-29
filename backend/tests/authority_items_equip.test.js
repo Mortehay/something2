@@ -69,7 +69,8 @@ test('activeWeaponType resolves main_hand, else the default', () => {
 // --- DB-backed behaviour ---
 function fakePool() {
   const calls = [];
-  return { calls, query: async (sql, params) => { calls.push({ sql, params }); return { rows: [], rowCount: 0 }; } };
+  // rowCount 1: the equip insert reports the row it wrote (0 means "you do not own that item").
+  return { calls, query: async (sql, params) => { calls.push({ sql, params }); return { rows: [], rowCount: 1 }; } };
 }
 
 test('equip writes through and updates the in-memory inventory', async () => {

@@ -88,7 +88,8 @@ function fakePool() {
     calls,
     query: async (sql, params) => {
       calls.push({ sql, params });
-      return { rows: [], rowCount: 0 };
+      // the equip insert reports one row when the character really owns the item (items.js EQUIP_OWNED_SQL)
+      return { rows: [], rowCount: /INSERT INTO player_equipment/.test(sql) ? 1 : 0 };
     },
   };
 }

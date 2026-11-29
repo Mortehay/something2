@@ -17,7 +17,7 @@
 
 const { effectsOf, DOT_SHARE } = require('../../seeds/data/skillEffects.js');
 const E = require('./effects.js');
-const { shoveCreature, effectiveMit } = require('./creatures.js');
+const { shoveCreature, effectiveMit, immuneToPlayerDamage, pacifiedAgainst } = require('./creatures.js');
 const { shoveAwayFrom } = require('./knockback.js');
 const { normalizeAim } = require('./weapons.js');
 const { playerKey, applyDamageWithEffects } = require('./damage.js');
@@ -32,6 +32,16 @@ const SIZE = 64; // creature box, for centres (creatures.js CREATURE_SIZE)
 
 const centre = (o) => ({ x: o.x + (o.width || SIZE) / 2, y: o.y + (o.height || SIZE) / 2 });
 const isPlayer = (o) => o.userId !== undefined;
+// How finely a dash is walked when looking for walls.
+const DASH_STEP_PX = 8;
+
+// May a skill of `userId` touch creature `c`? The rule melee already follows (village guards
+// are out of a player's reach, a charmed player cannot reach the charmer's pets), plus: nothing
+// of yours hits your own summon or charmed pet.
+function mayHit(c, userId, pacifiedFrom = null) {
+  if (immuneToPlayerDamage(c) || pacifiedAgainst(c, pacifiedFrom)) return false;
+  return !(c.charmOwnerUserId != null && c.charmOwnerUserId === userId);
+}
 
 class CastFx {
   constructor(world, p, skill, ctx) {
@@ -67,13 +77,24 @@ class CastFx {
     const { nx, ny } = normalizeAim(this.ctx.ax, this.ctx.ay, p.facing);
     const dir = e.dir === 'back' ? -1 : 1;
     const map = world.map;
-    for (const f of [1, 0.75, 0.5, 0.25]) {
-      const x = Math.max(0, p.x + nx * e.px * dir * f);
-      const y = Math.max(0, p.y + ny * e.px * dir * f);
-      if (!map.isWalkable || map.isWalkable(x + p.width / 2, y + p.height / 2)) {
-        p.x = x; p.y = y;
-        return;
-      }
+    // Walked, not jumped: only the destination used to be tested, so a dash went
+    // through any wall thinner than the dash. Stops at the last clear spot. "Clear" is
+    // the centre and the corners of the movement footprint (half the sprite box).
+    const hw = p.width / 4 - 0.01;
+    const hh = p.height / 4 - 0.01;
+    const clear = (x, y) => {
+      if (!map.isWalkable) return true;
+      const cx = x + p.width / 2, cy = y + p.height / 2;
+      return [[0, 0], [-hw, -hh], [hw, -hh], [-hw, hh], [hw, hh]].every(([ox, oy]) => map.isWalkable(cx + ox, cy + oy));
+    };
+    const steps = Math.ceil(e.px / DASH_STEP_PX);
+    const fromX = p.x, fromY = p.y;
+    for (let i = 1; i <= steps; i += 1) {
+      const d = (e.px * i * dir) / steps;
+      const x = Math.max(0, fromX + nx * d);
+      const y = Math.max(0, fromY + ny * d);
+      if (!clear(x, y)) return;
+      p.x = x; p.y = y;
     }
   }
 
@@ -112,7 +133,8 @@ class CastFx {
   onPlayer(o, origin) { this.playersHit.push(o); this._status(o, origin); }
 
   _dot(target, key, seconds) {
-    const per = DOT_SHARE * this.ctx.damage / Math.max(1, seconds);
+    // A share of the WHOLE cast: ctx.damage is one blow of a multi-hit skill.
+    const per = DOT_SHARE * this.ctx.damage * (this.ctx.hits || 1) / Math.max(1, seconds);
     if (key === E.BURN && skillBalance.hasBuffFlag(target, 'curseImmune')) return;
     E.applyStrongest(target, key, {
       durationMs: seconds * 1000, magnitude: per, sourceId: this.ctx.userId, now: this.now,
@@ -215,7 +237,8 @@ class CastFx {
     const seedPoint = struck.length > 0 ? struck[struck.length - 1] : { x: ctx.targetX, y: ctx.targetY };
     const seen = new Set(struck.map((s) => s.id));
     const near = world.creatures.all()
-      .filter((c) => !seen.has(c.id) && !c.isDummy && c.hp > 0 && c.faction !== 'charmed')
+      .filter((c) => !seen.has(c.id) && !c.isDummy && c.hp > 0 && c.faction !== 'charmed'
+        && mayHit(c, ctx.userId, E.charmerOf(this.p, now)))
       .map((c) => ({ c, d: Math.hypot(centre(c).x - seedPoint.x, centre(c).y - seedPoint.y) }))
       .filter((o) => o.d <= CHAIN_RADIUS)
       .sort((a, b) => a.d - b.d)
@@ -238,7 +261,7 @@ class CastFx {
     const { world, p, ctx, now } = this;
     const r = Math.max(TAUNT_MIN_RADIUS, Number(this.skill.range) || 0);
     for (const c of world.creatures.all()) {
-      if (c.faction === 'charmed' || E.isCcImmune(c) || c.isDummy) continue;
+      if (c.faction === 'charmed' || E.isCcImmune(c) || c.isDummy || !mayHit(c, p.userId)) continue;
       const cc = centre(c);
       if (Math.hypot(cc.x - ctx.px, cc.y - ctx.py) > r) continue;
       c._tauntUntil = now + e.s * 1000;
@@ -275,7 +298,7 @@ function tickEchoes(world) {
     if (world.now < ec.at) { keep.push(ec); continue; }
     const source = playerKey(ec.ownerId);
     for (const c of world.creatures.all()) {
-      if (c.isDummy || c.faction === 'charmed') continue;
+      if (c.isDummy || c.faction === 'charmed' || !mayHit(c, ec.ownerId)) continue;
       const cc = centre(c);
       if (Math.hypot(cc.x - ec.x, cc.y - ec.y) > ec.radius) continue;
       if (world.creatures.damageCreatureById(c.id, ec.damage, ec.element, world.now, source)) {
@@ -297,4 +320,4 @@ function tickEchoes(world) {
   return kills;
 }
 
-module.exports = { begin, tickEchoes, CastFx, MAX_CHAIN, CHAIN_RADIUS, MAX_ECHOES_PER_OWNER, MAX_ECHOES_TOTAL };
+module.exports = { begin, tickEchoes, mayHit, CastFx, MAX_CHAIN, CHAIN_RADIUS, MAX_ECHOES_PER_OWNER, MAX_ECHOES_TOTAL };

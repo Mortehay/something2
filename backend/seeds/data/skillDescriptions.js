@@ -201,8 +201,8 @@ const BUFF_TEXT = {
   ccImmune: () => ['Immune to stuns and slows.', 'Імунітет до оглушення та сповільнення.'],
   curseImmune: () => ['Immune to burning and charm.', 'Імунітет до підпалу та підкорення.'],
   stealth: () => ['Monsters do not notice you; your first attack out of it is a critical hit.', 'Монстри вас не помічають; перша атака з прихованості завжди критична.'],
-  aura: (v) => [`Deals ${v.dps} ${v.element} damage per second to enemies within ${v.radius} px.`,
-    `Завдає ${v.dps} шкоди (${UK_ELEMENT[v.element] || v.element}) за секунду ворогам у радіусі ${v.radius} px.`],
+  aura: (v) => [`Deals ${v.element} damage every second to enemies within ${v.radius} px; it grows with your level, attribute and skill level.`,
+    `Щосекунди завдає шкоди (${UK_ELEMENT[v.element] || v.element}) ворогам у радіусі ${v.radius} px; вона зростає з рівнем, характеристикою та рівнем уміння.`],
   revive: (v) => [`Revives you with ${pct(v * 100)}% life once, when you would die.`, `Воскрешає вас один раз із ${pct(v * 100)}% здоров'я, коли ви мали б загинути.`],
   form: (v) => [`Shapeshift (${v}): recast to leave the form.`, `Форма тварини (${UK_FORM[v] || v}): повторне використання повертає людську подобу.`],
   trap: (v) => ({

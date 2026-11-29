@@ -284,7 +284,8 @@ function rollCrit(p, opts = {}) {
 //   stealth    monsters do not notice you; the first attack out of it crits
 //   sniper     +10% damage per second standing still (cap +50%)
 //   stackAtk   +attack rate per swing (up to maxStacks, gone after 4 s idle)
-//   aura       { dps, radius, element } damages everything near you every second
+//   aura       { radius, element } damages everything near you every second (the damage is
+//              worked out at cast time like a skill's, see world.castSkill)
 //   revive     max-HP fraction you come back with when killed (once)
 //   form       a druid shape; only one at a time, recast to leave it
 //   formOnly   the timed part only applies while in a form
@@ -304,7 +305,7 @@ const BUFFS = {
   war_banner_of_victory: { dur: 35, hot: 0.02 },
   mag_mana_shield: { dur: 30, manaShield: 0.7 },
   mag_ice_armor: { dur: 30, taken: 0.85 },
-  mag_immolation_aura: { dur: 20, aura: { dps: 8, radius: 150, element: 'fire' } },
+  mag_immolation_aura: { dur: 20, aura: { radius: 150, element: 'fire' } },
   mag_haste: { dur: 10, speed: 1.35, atk: 1.35 },
   mag_arcane_brilliance: { dur: 30, dealt: 1.25 },
   mag_mana_surge: { dur: 1, mana: 0.4 },
@@ -449,19 +450,39 @@ function refreshBuffMods(p) {
   p._buffMods = m;
 }
 
-// Drops a buff and undoes what it did to the caster.
-function removeBuff(p, id) {
+// Changes max life without creating (or destroying) life: current life keeps the same
+// FRACTION of the bar. Adding the raw points used to make every form toggle or buff
+// recast a free heal.
+function resizeMaxHp(p, delta) {
+  const old = p.maxHp;
+  const next = Math.max(1, old + delta);
+  p.maxHp = next;
+  if (!(p.hp > 0) || !(old > 0)) return;
+  let hp = Math.max(Math.min(p.hp, 1), (p.hp * next) / old);
+  if (Math.abs(hp - Math.round(hp)) < 1e-6) hp = Math.round(hp); // no float drift over many toggles
+  p.hp = Math.min(next, hp);
+}
+
+// Buffs that exist only on top of a shape end with the last shape.
+function dropFormOnly(p) {
+  if (!p.buffs || hasForm(p)) return;
+  for (const [id, b] of [...p.buffs]) if (b.fx && b.fx.formOnly) removeBuff(p, id);
+}
+
+// Drops a buff and undoes what it did to the caster. `swapping`: a shape is being taken off
+// only to put another on, so the form-only buffs stay.
+function removeBuff(p, id, { swapping = false } = {}) {
   const b = p.buffs && p.buffs.get(id);
   if (!b) return;
   p.buffs.delete(id);
   const e = b.fx;
   if (e && e.hpAdd) {
     p._buffHpAdd = Math.max(0, (p._buffHpAdd || 0) - e.hpAdd);
-    p.maxHp = Math.max(1, p.maxHp - e.hpAdd);
-    if (p.hp > p.maxHp) p.hp = p.maxHp;
+    resizeMaxHp(p, -e.hpAdd);
   }
   if (e && e.stealth) p._stealthed = false;
   refreshBuffMods(p);
+  if (e && e.form && !swapping) dropFormOnly(p);
 }
 
 // ---- carrying buffs from one world to the next ------------------------------------------------
@@ -511,8 +532,7 @@ function importBuffs(p, list, worldNow) {
     if (p.buffs.has(c.id)) continue;
     const fx = { ...c.fx };
     if (fx.hpAdd) {
-      p.maxHp += fx.hpAdd;
-      p.hp = Math.min(p.maxHp, p.hp + fx.hpAdd);
+      resizeMaxHp(p, fx.hpAdd);
       p._buffHpAdd = (p._buffHpAdd || 0) + fx.hpAdd;
     }
     const durationMs = c.durationMs > 0 ? c.durationMs : c.remainingMs;
@@ -522,7 +542,10 @@ function importBuffs(p, list, worldNow) {
     });
     n += 1;
   }
-  if (n > 0) refreshBuffMods(p);
+  if (n > 0) {
+    refreshBuffMods(p);
+    dropFormOnly(p); // the shape may have run out on the way while a form-only buff did not
+  }
   return n;
 }
 
@@ -599,16 +622,16 @@ function castBuff(p, skill, now, potency = 1) {
   if (!baseSpec) return null;
   const spec = withPotency(baseSpec, potency);
   if (!p.buffs) p.buffs = new Map();
-  const maxHp = p.maxHp || 100;
 
   // A druid shape is a toggle: casting the one you wear takes it off, casting
   // another swaps.
   if (spec.form) {
     const wasThis = p.buffs.has(skill.id);
-    for (const [id, b] of [...p.buffs]) if (b.fx && b.fx.form) removeBuff(p, id);
+    for (const [id, b] of [...p.buffs]) if (b.fx && b.fx.form) removeBuff(p, id, { swapping: !wasThis });
     if (wasThis) return null;
   }
   if (p.buffs.has(skill.id)) removeBuff(p, skill.id);
+  const maxHp = p.maxHp || 100;
 
   if (spec.heal) p.hp = Math.min(p.maxHp, p.hp + Math.round(maxHp * spec.heal));
   if (spec.healFlat) p.hp = Math.min(p.maxHp, p.hp + spec.healFlat);
@@ -626,8 +649,7 @@ function castBuff(p, skill, now, potency = 1) {
   const fx = resolveEffects(p, spec);
   if (fx.hpMult) {
     fx.hpAdd = Math.round(p.maxHp * (fx.hpMult - 1));
-    p.maxHp += fx.hpAdd;
-    p.hp += fx.hpAdd;
+    resizeMaxHp(p, fx.hpAdd);
     p._buffHpAdd = (p._buffHpAdd || 0) + fx.hpAdd;
   }
   if (fx.stealth) p._stealthed = true;

@@ -91,11 +91,11 @@ test('taking back an item you dropped yourself earns no collect-quest credit; a 
   const pool = fakePool();
   const { handle, entry } = await join(pool, [1]);
   const p = entry.world.getPlayer('1');
-  p.ownDrops = new Set(['ground-mine']);
+  entry.playerDrops.add('ground-mine');
   handle._trackQuestItem(entry, '1', 1, { id: 'a', typeId: 1, quantity: 1 }, 'ground-mine');
   await tick();
   assert.equal(pool.questSql.filter((q) => /collect/i.test(q.sql)).length, 0, 'own drop must not count');
-  assert.equal(p.ownDrops.has('ground-mine'), false, 'the memory is consumed');
+  assert.equal(entry.playerDrops.has('ground-mine'), false, 'the memory is consumed');
   handle._trackQuestItem(entry, '1', 1, { id: 'b', typeId: 1, quantity: 1 }, 'ground-found');
   await tick();
   assert.equal(pool.questSql.filter((q) => /collect/i.test(q.sql)).length, 1, 'a found item counts');

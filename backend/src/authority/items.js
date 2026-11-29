@@ -815,6 +815,10 @@ function baseActiveWeaponType(inv, itemTypes, defaultWeaponId) {
   return itemTypes.get(defaultWeaponId) || null;
 }
 
+const EQUIP_OWNED_SQL = `INSERT INTO player_equipment (character_id, slot, item_id)
+       SELECT pi.character_id, $2, pi.id FROM player_items pi WHERE pi.character_id = $1 AND pi.id = $3
+       ON CONFLICT (character_id, slot) DO UPDATE SET item_id = EXCLUDED.item_id`;
+
 // Equip with write-through. Clears any slot the instance currently occupies and,
 // for a two-handed weapon, the off hand.
 async function equip(pool, characterId, inv, itemTypes, itemId, slot, req = null) {
@@ -853,11 +857,19 @@ async function equip(pool, characterId, inv, itemTypes, itemId, slot, req = null
     for (const s of toClear) {
       await pool.query('DELETE FROM player_equipment WHERE character_id = $1 AND slot = $2', [characterId, s]);
     }
-    await pool.query(
-      `INSERT INTO player_equipment (character_id, slot, item_id) VALUES ($1,$2,$3)
-       ON CONFLICT (character_id, slot) DO UPDATE SET item_id = $3`,
-      [characterId, slot, itemId],
-    );
+    // Ownership is checked by the statement itself: memory can be behind the database (a bag loaded
+    // before another session's deposit committed), and only the row says who holds the item now.
+    const ins = await pool.query(EQUIP_OWNED_SQL, [characterId, slot, itemId]);
+    if (ins && ins.rowCount === 0) {
+      for (const s of Object.keys(before)) if (before[s] === itemId) delete before[s];
+      inv.equipment = before;
+      inv.items = inv.items.filter((it) => it.id !== itemId);
+      // Put back whatever was cleared for this equip (an off hand under a two-hander).
+      for (const s of toClear) {
+        if (before[s]) await pool.query(EQUIP_OWNED_SQL, [characterId, s, before[s]]);
+      }
+      return { ok: false, reason: 'you do not own that item' };
+    }
   } catch (err) {
     // Restore the whole map, not just `slot`: a DELETE may have already
     // committed before the throw, so the in-memory copy can differ from the

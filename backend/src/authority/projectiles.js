@@ -62,6 +62,8 @@ function projectileHitsCreature(p, creature) {
     // call), so a charm that lapses mid-flight cannot make an arrow already in
     // the air lethal to the charmer's pack.
     if (p.pacifiedFrom != null && creature.charmOwnerUserId === p.pacifiedFrom) return false;
+    // A shot flies past the shooter's own summon or charmed pet.
+    if (creature.charmOwnerUserId != null && creature.charmOwnerUserId === p.ownerId) return false;
     return !immuneToPlayerDamage(creature);
   }
   if (p.ownerId === creature.id) return false;        // never its own shooter

@@ -36,6 +36,14 @@ function drawRoundedRect(ctx, x, y, w, h, r = 0) {
   }
 }
 
+// The server takes and hands in quests only within this range of a quest giver
+// (backend authority/server.js QUEST_GIVER_RANGE).
+export const QUEST_GIVER_RANGE = 450;
+
+export function nearQuestGiver(givers, x, y) {
+  return (Array.isArray(givers) ? givers : []).some((g) => Math.hypot(g.x - x, g.y - y) <= QUEST_GIVER_RANGE);
+}
+
 // "Spire: floor 12/61 · next boss: floor 15" for the log's footer, or null when
 // the server sent no progress (the footer is then simply not drawn).
 export function spireLine(p) {
@@ -180,6 +188,7 @@ export function layoutQuestLog(state = {}) {
     pickChoices = {},
     questTab = "all",
     now = Date.now(),
+    nearQuestGiver: atGiver = true,
   } = state;
   const tab = QUEST_TABS.some((t) => t.key === questTab) ? questTab : "all";
   const quests = filterQuests(allQuests, tab);
@@ -299,10 +308,11 @@ export function layoutQuestLog(state = {}) {
           h: rowH,
           title: tr(c.label || c.key),
           sub: choiceRewardText(c),
-          color: c.key === pickedKey ? "#22c55e" : "#38bdf8",
+          disabled: !atGiver,
+          color: !atGiver ? "#64748b" : c.key === pickedKey ? "#22c55e" : "#38bdf8",
         }));
         actionButtons.push(...pickButtons);
-        hitAreas.push(...pickButtons);
+        if (atGiver) hitAreas.push(...pickButtons);
       }
 
       // The permanent choice rides on completing an Act IV quest, so it is
@@ -321,8 +331,9 @@ export function layoutQuestLog(state = {}) {
           w: halfW,
           h: 56,
           title: tr("🏛️ City Restoration"),
-          sub: tr("-15% Vendor Prices (Peace & Trade)"),
-          color: "#38bdf8",
+          sub: atGiver ? tr("-15% Vendor Prices (Peace & Trade)") : tr("Only at a quest giver"),
+          disabled: !atGiver,
+          color: atGiver ? "#38bdf8" : "#64748b",
         };
         const surgeBtn = {
           kind: "quest_choice_surge",
@@ -333,11 +344,12 @@ export function layoutQuestLog(state = {}) {
           w: halfW,
           h: 56,
           title: tr("⚡ Elemental Surge"),
-          sub: tr("+15% Magic Find / +20% Gold (Primal Might)"),
-          color: "#f59e0b",
+          sub: atGiver ? tr("+15% Magic Find / +20% Gold (Primal Might)") : tr("Only at a quest giver"),
+          disabled: !atGiver,
+          color: atGiver ? "#f59e0b" : "#64748b",
         };
         actionButtons.push(cityBtn, surgeBtn);
-        hitAreas.push(cityBtn, surgeBtn);
+        if (atGiver) hitAreas.push(cityBtn, surgeBtn);
       } else if (!isObjectiveComplete) {
         actionButtons.push({
           type: "banner_in_progress",
@@ -349,7 +361,7 @@ export function layoutQuestLog(state = {}) {
           color: "#38bdf8",
         });
       } else {
-        const disabled = isPick && !pickValid;
+        const disabled = !atGiver || (isPick && !pickValid);
         const completeBtn = {
           kind: "quest_complete",
           questId: selectedQuest.id,
@@ -360,7 +372,8 @@ export function layoutQuestLog(state = {}) {
           y: btnY,
           w: detailArea.w - 28,
           h: 42,
-          text: disabled ? tr("Choose a reward above") : tr("✔ Complete Quest & Claim Rewards"),
+          text: !atGiver ? tr("🔒 Hand in only at a quest giver (! / ?)")
+            : disabled ? tr("Choose a reward above") : tr("✔ Complete Quest & Claim Rewards"),
           color: disabled ? "#64748b" : "#22c55e",
         };
         actionButtons.push(completeBtn);
@@ -392,11 +405,12 @@ export function layoutQuestLog(state = {}) {
         y: btnY,
         w: detailArea.w - 28,
         h: 42,
-        text: tr("⚔️ Accept Quest"),
-        color: "#eab308",
+        text: atGiver ? tr("⚔️ Accept Quest") : tr("🔒 Accept only at a quest giver (! / ?)"),
+        disabled: !atGiver,
+        color: atGiver ? "#eab308" : "#64748b",
       };
       actionButtons.push(acceptBtn);
-      hitAreas.push(acceptBtn);
+      if (atGiver) hitAreas.push(acceptBtn);
     }
   }
 

@@ -221,7 +221,7 @@ async function spawnBossLootItems(pool, entry, {
             t.rarity, t.item_level, t.affixes
        FROM unnest($5::int[], $6::text[], $7::int[], $8::jsonb[])
               AS t(item_type_id, rarity, item_level, affixes)
-     RETURNING id, item_type_id, x, y, expires_at, quantity, rarity, item_level`,
+     RETURNING id, item_type_id, x, y, expires_at, quantity, rarity, item_level, affixes`,
     [entry.worldId, Math.round(x), Math.round(y), ttlMs, allIds, rarities, itemLevels, affixJson],
   );
   entry.world.groundItems.add(ins.rows);

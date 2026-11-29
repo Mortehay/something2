@@ -4,6 +4,7 @@
 
 import { activePreset } from './lootFilter.js';
 import * as ed from './lootFilterEditor.js';
+import { t } from '../i18n/i18n.js';
 
 export function newLootUi() {
   return { ruleId: null, scroll: 0, picker: null, query: '', pickScroll: 0, focus: null, draft: '' };
@@ -29,14 +30,36 @@ function endEdit(host, save) {
   const ui = host.lootUi;
   if (save && ui.focus === 'preset') {
     const preset = activePreset(cfg(host));
-    if (preset) commit(host, ed.renamePreset(cfg(host), preset.id, ui.draft));
+    // An untouched draft is the SHOWN name: saving it would translate the stored one.
+    if (preset && ui.draft !== ed.displayName(preset.name)) commit(host, ed.renamePreset(cfg(host), preset.id, ui.draft));
   } else if (save && ui.focus === 'rule' && ui.ruleId) {
     const name = String(ui.draft || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, MAX_TEXT);
-    if (name) commit(host, ed.updateRule(cfg(host), ui.ruleId, (r) => ({ ...r, name })));
+    const rule = ((activePreset(cfg(host)) || {}).rules || []).find((r) => r.id === ui.ruleId);
+    if (name && rule && name !== ed.displayName(rule.name)) {
+      commit(host, ed.updateRule(cfg(host), ui.ruleId, (r) => ({ ...r, name })));
+    }
   }
   ui.focus = null;
   ui.draft = '';
 }
+
+// Leaving the text field (a click elsewhere): a typed name is kept.
+export function blur(host) {
+  const ui = host.lootUi;
+  if (!ui || !ui.focus) return;
+  if (ui.focus === 'search') ui.focus = null; else endEdit(host, true);
+}
+
+// Adding one more than the server accepts: say so instead of ignoring the click.
+function atLimit(host, rule, what, itemId) {
+  const list = rule && rule.conditions[what === 'type' ? 'typeIds' : 'affixIds'];
+  if (!list || list.includes(itemId) || list.length < ed.MAX_LIST) return false;
+  if (host.showToast) host.showToast(t('At most {n} entries in one condition', { n: ed.MAX_LIST }));
+  return true;
+}
+
+// The text field a hit belongs to.
+const FIELD_OF = { 'lfpick-search': 'search', 'lfpreset-rename': 'preset', 'lfrule-rename': 'rule' };
 
 // A click on a hit area (kinds are produced by systems/lootFilterPanel.js).
 export function applyHit(host, hit) {
@@ -45,9 +68,9 @@ export function applyHit(host, hit) {
   // Any click that is not on the field being typed in ends that edit first. This must happen BEFORE
   // the config is read below: finishing a rename saves it, and an edit made from the config read
   // earlier would overwrite that rename.
-  if (ui.focus && !(hit.kind === 'lfpick-search' || hit.kind === 'lfpreset-rename' || hit.kind === 'lfrule-rename')) {
-    if (ui.focus === 'search') ui.focus = null; else endEdit(host, true);
-  }
+  // A click on the focused field itself changes nothing (the draft is kept).
+  if (ui.focus && FIELD_OF[hit.kind] === ui.focus) return;
+  blur(host);
 
   const config = cfg(host);
   const preset = activePreset(config);
@@ -65,7 +88,7 @@ export function applyHit(host, hit) {
       ensureSelection(host);
       return;
     }
-    case 'lfpreset-rename': ui.focus = 'preset'; ui.draft = preset ? preset.name : ''; return;
+    case 'lfpreset-rename': ui.focus = 'preset'; ui.draft = preset ? ed.displayName(preset.name) : ''; return;
     case 'lfpreset-copy': ui.ruleId = null; commit(host, ed.duplicatePreset(config)); ensureSelection(host); return;
     case 'lfpreset-del': if (preset) { ui.ruleId = null; commit(host, ed.removePreset(config, preset.id)); ensureSelection(host); } return;
     case 'lfpreset-starter': ui.ruleId = null; commit(host, ed.addStarterPreset(config)); ensureSelection(host); return;
@@ -92,7 +115,7 @@ export function applyHit(host, hit) {
     }
     case 'lfrule-rename': {
       const rule = preset && preset.rules.find((r) => r.id === id);
-      if (rule) { ui.focus = 'rule'; ui.draft = rule.name; }
+      if (rule) { ui.focus = 'rule'; ui.draft = ed.displayName(rule.name); }
       return;
     }
     default: break;
@@ -123,6 +146,7 @@ export function applyHit(host, hit) {
       else { ui.picker = hit.pick; ui.query = ''; ui.pickScroll = 0; ui.focus = 'search'; }
       return;
     case 'lfpick-item':
+      if (atLimit(host, preset && preset.rules.find((r) => r.id === id), hit.pick, hit.id)) return;
       commit(host, hit.pick === 'type' ? ed.toggleTypeId(config, id, hit.id) : ed.toggleAffix(config, id, hit.id));
       return;
     case 'lfpick-search': ui.focus = 'search'; return;

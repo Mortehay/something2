@@ -2,7 +2,7 @@
 //
 // PURE & DB services for quests, quest tracking, sequential unlocks, and Act IV permanent legacy choices.
 
-const { levelForXp } = require('./playerStats.js');
+const { levelForXp, xpToNext } = require('./playerStats.js');
 const { getSetting } = require('./gameSettings.js');
 
 // Act IV permanent legacy choices (player_progression.legacy_choice).
@@ -57,6 +57,18 @@ class QuestError extends Error {
     this.name = 'QuestError';
     this.status = status;
   }
+}
+
+// XP of a REPEATABLE quest (daily / weekly) for a character of `level`. The stored reward is tied to the
+// quest's own required_level, which is right for a quest taken once on the way up, but left a daily worth
+// 20 XP to a level-100 character. A repeatable is worth at least a share of the character's current level
+// instead (and never less than the stored number). One-time quests are unchanged.
+const REPEAT_LEVEL_SHARE = { daily: 0.15, weekly: 0.5 };
+function repeatableXp(quest, level, stored) {
+  const share = quest && REPEAT_LEVEL_SHARE[quest.repeat_kind];
+  if (!share || !(stored > 0)) return stored;
+  const cost = xpToNext(Math.min(149, Math.max(1, Math.floor(Number(level)) || 1)));
+  return Math.max(stored, Math.round(cost * share));
 }
 
 async function findQuest(db, questKeyOrId) {
@@ -507,7 +519,7 @@ async function completeQuest(pool, characterId, questKeyOrId, legacyChoice = nul
     const curLevel = Number(progRes.rows[0].level) || 1;
     const curPass = Number(progRes.rows[0].passive_points) || 0;
 
-    const addXp = expReward;
+    const addXp = repeatableXp(quest, curLevel, expReward);
     const addPass = quest.passive_points_reward || 0;
 
     const newXp = curXp + addXp;
@@ -767,6 +779,8 @@ async function abandonQuest(pool, characterId, questKeyOrId) {
 }
 
 module.exports = {
+  repeatableXp,
+  oweRewardAgain,
   findQuest,
   recordNode,
   doneNodeKeys,
@@ -797,6 +811,15 @@ async function pendingRewardItems(pool, characterId) {
 
 // The item has been dropped for the player; stop owing it. Guarded on the flag
 // so two deliveries racing cannot both clear (or both believe they delivered).
+// The reverse of clearRewardPending, for a claim whose drop failed: the reward is owed again.
+async function oweRewardAgain(pool, characterId, questId) {
+  await pool.query(
+    `UPDATE character_quests SET reward_item_pending = true
+      WHERE character_id = $1 AND quest_id = $2`,
+    [characterId, questId],
+  );
+}
+
 async function clearRewardPending(pool, characterId, questId) {
   const r = await pool.query(
     `UPDATE character_quests SET reward_item_pending = false

@@ -149,8 +149,9 @@ test('a healing buff heals a fixed share of max HP, not by the word HP in its te
   w.castSkill('u1', 'mnk_touch_of_life', 100, 100, 0, 1);
   assert.equal(p.hp, 400);
   const hpBefore = p.hp;
-  w.castSkill('u1', 'cul_life_transfusion', 100, 100, 0, 1);
-  assert.equal(p.hp, hpBefore - hpCost('cul_life_transfusion'), 'a buff with no entry restores nothing; it only costs its life');
+  const alone = w.castSkill('u1', 'cul_life_transfusion', 100, 100, 0, 1);
+  assert.equal(alone.ok, false, 'with no wounded party-mate there is nobody to give life to');
+  assert.equal(p.hp, hpBefore, 'a refused transfusion costs no life');
 });
 
 test('Haste speeds movement and attacks while it lasts', () => {

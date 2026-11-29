@@ -3815,8 +3815,8 @@ export const SKILLS = [
     "range": 160,
     "icon": "🔥",
     "iconColor": "#ea580c",
-    "descUk": "Завдає 8 шкоди (вогонь) за секунду ворогам у радіусі 150 px. Діє 20 с.",
-    "descEn": "Deals 8 fire damage per second to enemies within 150 px. Lasts 20 s.",
+    "descUk": "Щосекунди завдає шкоди (вогонь) ворогам у радіусі 150 px; вона зростає з рівнем, характеристикою та рівнем уміння. Діє 20 с.",
+    "descEn": "Deals fire damage every second to enemies within 150 px; it grows with your level, attribute and skill level. Lasts 20 s.",
     "reqLvl": 44,
     "isGem": true,
     "gemColor": "blue",
@@ -9564,13 +9564,14 @@ export const SKILLS = [
     "reqStr": 0,
     "reqInt": 0,
     "reqCha": 0,
-    "reqWeapon": "dagger",
+    "reqWeapon": "bow",
     "gemPrice": 600,
     "gemTags": [
       "Dexterity",
       "Constitution",
       "Attack",
-      "Melee"
+      "Melee",
+      "Bow"
     ],
     "reqQuests": [],
     "secretGem": false,

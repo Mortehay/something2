@@ -94,7 +94,7 @@ test('a skill gem is bought, owned and reported over a real websocket', { skip: 
   await t.test('the join frame carries the character\'s gems and the import flag', async () => {
     a = await join();
     assert.deepStrictEqual(a.joined.gems, []);
-    assert.strictEqual(a.joined.gemsImported, false, 'a character that never claimed its old gems may do so once');
+    assert.strictEqual(a.joined.gemsImported, true, 'a new character has no old gems to claim');
     assert.ok(a.player.ownedGems instanceof Set, 'ownership is loaded into the live player');
   });
 
@@ -157,6 +157,8 @@ test('a skill gem is bought, owned and reported over a real websocket', { skip: 
 
   await t.test('the one-time import: answered once, then refused, and it grants only what qualifies', async () => {
     const b = await join();
+    // A new character has nothing to import (1714440899900); this one stands for an older character.
+    await pool.query('UPDATE characters SET gems_imported = false WHERE id = $1', [b.characterId]);
     b.ws.send(JSON.stringify({ type: 'importGems', skillIds: [STARTER.id, 'bogus', SKILLS.find((s) => s.reqLvl >= 16).id] }));
     const first = await nextOf(b.ws, 'gemsImported');
     assert.strictEqual(first.type, 'gemsImported');

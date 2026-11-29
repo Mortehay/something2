@@ -5,7 +5,7 @@
  * {seq,dx,dy,dt} for client-side reconciliation.
  */
 export class WorldAuthorityClient {
-  constructor({ url, token, onJoined, onState, onError, onClose, onCreatures, onKicked, onItems, onPicked, onDropped, onAttackRefused, onTransition, onFrame, onWaypointActivated, onTeleport, onWallet, onShop, onBought, onSold, onBank, onTradeInvited, onTradeState, onTradeEnded, onDeposited, onWithdrawn, onProgression, onQuestProgress, onQuestNode, onAchievement, onChests, onChestOpened, onVfx, onEnchanted, onSkillUpgraded, onGemBought, onGemsImported, onScrollsBought, onWorldBossStatus, onAnnouncement, onDps, onSynergy, onSkillRefused, onParty, onPartyInvite, onPartyError, onAdminResult, onAdminGate, onLootFilter, onLootFilterRejected, onUsed, onSocketed, onUnsocketed, inputIntervalMs = 50, now = () => performance.now() }) {
+  constructor({ url, token, onJoined, onState, onError, onClose, onCreatures, onKicked, onItems, onPicked, onDropped, onAttackRefused, onTransition, onFrame, onWaypointActivated, onTeleport, onWallet, onShop, onBought, onSold, onBank, onTradeInvited, onTradeState, onTradeEnded, onDeposited, onWithdrawn, onProgression, onQuestProgress, onQuestNode, onAchievement, onChests, onChestOpened, onVfx, onEnchanted, onSkillUpgraded, onGemBought, onGemsImported, onScrollsBought, onWorldBossStatus, onAnnouncement, onDps, onSynergy, onSkillRefused, onParty, onPartyInvite, onPartyError, onAdminResult, onAdminGate, onLootFilter, onLootFilterRejected, onPortalBlocked, onUsed, onSocketed, onUnsocketed, inputIntervalMs = 50, now = () => performance.now() }) {
     this.url = url;
     this.token = token;
     this.onJoined = onJoined || (() => {});
@@ -77,6 +77,8 @@ export class WorldAuthorityClient {
     this.onLootFilter = onLootFilter || (() => {});
     this.onLootFilterRejected = onLootFilterRejected || (() => {});
     this.onAttackRefused = onAttackRefused || (() => {});
+    // A guarded portal pushed the player back: { message }.
+    this.onPortalBlocked = onPortalBlocked || (() => {});
     this.onTransition = onTransition || (() => {});
     // Any frame at all: the socket is alive even if the one awaited has not arrived.
     this.onFrame = onFrame || (() => {});
@@ -214,6 +216,7 @@ export class WorldAuthorityClient {
       case 'adminGate': this.onAdminGate(msg); break;
       case 'lootFilter': this.onLootFilter(msg); break;
       case 'lootFilterRejected': this.onLootFilterRejected(msg); break;
+      case 'portalBlocked': this.onPortalBlocked(msg); break;
       case 'dps': this.onDps(msg); break;
       case 'synergy': this.onSynergy(msg); break;
       case 'skillRefused': this.onSkillRefused(msg); break;

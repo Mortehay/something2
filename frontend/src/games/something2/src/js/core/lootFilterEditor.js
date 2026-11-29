@@ -4,9 +4,11 @@
 // so a config built here is never refused for size.
 
 import { activePreset } from './lootFilter.js';
+import { t } from '../i18n/i18n.js';
 
 export const MAX_PRESETS = 12;
 export const MAX_RULES = 60;
+export const MAX_LIST = 50; // base items / affixes per rule
 export const FONT_MIN = 9;
 export const FONT_MAX = 32;
 export const LEVEL_MIN = 1;
@@ -44,8 +46,22 @@ function uniqueId(prefix, taken) {
   }
 }
 
-function toggled(list, value) {
-  return list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+// Removing always works; adding stops at `max`.
+function toggled(list, value, max = Infinity) {
+  if (list.includes(value)) return list.filter((x) => x !== value);
+  return list.length >= max ? list : [...list, value];
+}
+
+// The names this client writes into a config stay English there (stable data); this is
+// how they are SHOWN. A name the player typed is returned as it is.
+const OWN_NAMES = ['Default', 'Starter', 'Unique drops', 'Rare drops', 'Magic drops', 'Hide ordinary gear'];
+
+export function displayName(name) {
+  if (OWN_NAMES.includes(name)) return t(name);
+  let m = /^(Rule|Preset) (\d+)$/.exec(name || '');
+  if (m) return t(`${m[1]} {n}`, { n: m[2] });
+  m = /^(Default|Starter)((?: \d+)+)$/.exec(name || ''); // a copied preset
+  return m ? `${t(m[1])}${m[2]}` : name;
 }
 
 // ---- rules -------------------------------------------------------------------------------------
@@ -102,11 +118,11 @@ export function toggleCategory(config, ruleId, category) {
 }
 
 export function toggleTypeId(config, ruleId, typeId) {
-  return updateRule(config, ruleId, (r) => ({ ...r, conditions: { ...r.conditions, typeIds: toggled(r.conditions.typeIds, typeId) } }));
+  return updateRule(config, ruleId, (r) => ({ ...r, conditions: { ...r.conditions, typeIds: toggled(r.conditions.typeIds, typeId, MAX_LIST) } }));
 }
 
 export function toggleAffix(config, ruleId, affixId) {
-  return updateRule(config, ruleId, (r) => ({ ...r, conditions: { ...r.conditions, affixIds: toggled(r.conditions.affixIds, affixId) } }));
+  return updateRule(config, ruleId, (r) => ({ ...r, conditions: { ...r.conditions, affixIds: toggled(r.conditions.affixIds, affixId, MAX_LIST) } }));
 }
 
 export function setAffixMode(config, ruleId, mode) {
@@ -197,5 +213,7 @@ export function addStarterPreset(config) {
       rule('s4', 'Hide ordinary gear', 'hide', ['white'], {}),
     ],
   };
+  // "Gear" only: white stones, consumables and quest items stay visible.
+  preset.rules[3].conditions.categories = ['weapon', 'armor'];
   return { ...config, presets: [...config.presets, preset], activeId: id };
 }

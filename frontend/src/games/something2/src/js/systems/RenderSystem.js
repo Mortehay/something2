@@ -587,7 +587,7 @@ export class RenderSystem {
     achievementsOpen = false, achievementsData = null, achievementsTab = 'all', achievementsScroll = 0,
     buildGuideOpen = false, buildGuideState = null, passiveBuild = null,
     questLogOpen = false, quests = [], activeQuestKey = null, legacyChoice = null, questScroll = 0, trackedQuestKey = null, spireProgress = null,
-    reputation = [], characterClass = null, pickChoices = {}, questTab = 'all',
+    reputation = [], characterClass = null, pickChoices = {}, questTab = 'all', nearQuestGiver = true,
   }) {
     // SOMET-584. Set before anything below resolves art, including the
     // landmark body plan a few lines down.
@@ -1045,6 +1045,7 @@ export class RenderSystem {
         pickChoices,
         questTab,
         trackedQuestKey,
+        nearQuestGiver,
       }, this._questHitAreas);
     }
 

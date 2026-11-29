@@ -33,8 +33,8 @@ async function fixture(pool, tag, gold = 100000) {
   );
   const userId = u.rows[0].id;
   const c = await pool.query(
-    `INSERT INTO characters (user_id, slot, name, entity_type_id)
-     SELECT $1, 1, $2, e.id FROM entity_types e WHERE e.is_playable = true ORDER BY e.id LIMIT 1 RETURNING id`,
+    `INSERT INTO characters (user_id, slot, name, gems_imported, entity_type_id)
+     SELECT $1, 1, $2, false, e.id FROM entity_types e WHERE e.is_playable = true ORDER BY e.id LIMIT 1 RETURNING id`,
     [userId, uniq(`gem-char-${tag}`)],
   );
   return { userId, characterId: c.rows[0].id };
@@ -93,7 +93,8 @@ test('the migration landed: the gem table, its key and the import flag', async (
   const flag = await pool.query(
     `SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'characters' AND column_name = 'gems_imported'`);
   assert.strictEqual(flag.rows[0].is_nullable, 'NO');
-  assert.match(String(flag.rows[0].column_default), /false/);
+  // a new character has nothing to import (1714440899900)
+  assert.match(String(flag.rows[0].column_default), /true/);
   fx = await fixture(pool, 'schema');
   await pool.query(`INSERT INTO character_gems (character_id, skill_id) VALUES ($1, 'x')`, [fx.characterId]);
   await assert.rejects(() => pool.query(`INSERT INTO character_gems (character_id, skill_id) VALUES ($1, 'x')`, [fx.characterId]), /pkey|duplicate/);

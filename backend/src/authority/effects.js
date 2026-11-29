@@ -166,6 +166,9 @@ function applyEffect(target, key, { durationMs, magnitude, sourceId, now }) {
     existing.until = Math.max(existing.until, now + durationMs);
     return;
   }
+  // A weak burn rider (a fire spell or weapon) never overwrites a stronger burn that
+  // is still running (a skill's damage over time), and does not extend it either.
+  if (key === BURN && existing && existing.until > now && existing.magnitude > magnitude) return;
   target.effects.set(key, {
     magnitude,
     sourceId,
@@ -437,13 +440,14 @@ function charmerOf(target, now) {
   return e && e.until > now ? e.sourceId : null;
 }
 
-// Clears an in-progress interrupt WITHOUT clearing the immunity window.
+// Clears an in-progress interrupt or stun WITHOUT clearing the immunity windows.
 // Used on respawn: a player who just died must not get up still staggered.
 // The immunity deliberately survives, so respawning cannot be used to shed the
 // window and eat a fresh interrupt immediately — that would make death a way to
 // be chain-locked at the spawn point.
 function clearInterrupt(target) {
   target._interruptedUntil = 0;
+  target._stunnedUntil = 0;
 }
 
 // element -> the status rider it carries.

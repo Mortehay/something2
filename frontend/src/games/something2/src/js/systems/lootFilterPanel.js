@@ -10,7 +10,7 @@
 import { GAME_WIDTH, GAME_HEIGHT } from "../core/constants.js";
 import { t as tr } from "../i18n/i18n.js";
 import { activePreset, RARITIES } from "../core/lootFilter.js";
-import { PALETTE, DEFAULT_FONT } from "../core/lootFilterEditor.js";
+import { PALETTE, DEFAULT_FONT, displayName } from "../core/lootFilterEditor.js";
 import { RARITY_COLORS } from "../core/rarityColors.js";
 
 export const LF_W = 1040;
@@ -85,7 +85,7 @@ export function layoutLootFilterPanel(state = {}) {
   let bx = bar.x;
   const prev = btn(hit, { x: bx, y: barY, w: 28, h: 28 }, { kind: "lfpreset", dir: -1, label: "◀" });
   bx += 32;
-  const presetName = { x: bx, y: barY, w: 230, h: 28, text: ui.focus === "preset" ? (ui.draft || "") : (preset ? preset.name : ""), editing: ui.focus === "preset" };
+  const presetName = { x: bx, y: barY, w: 230, h: 28, text: ui.focus === "preset" ? (ui.draft || "") : (preset ? displayName(preset.name) : ""), editing: ui.focus === "preset" };
   btn(hit, presetName, { kind: "lfpreset-rename" });
   bx += 234;
   const next = btn(hit, { x: bx, y: barY, w: 28, h: 28 }, { kind: "lfpreset", dir: 1, label: "▶" });
@@ -157,7 +157,7 @@ export function layoutLootFilterPanel(state = {}) {
 
     // Name + action
     const nameRect = { x: cx, y, w: 250, h: CHIP_H + 2 };
-    fields.push({ type: "name", ...nameRect, text: ui.focus === "rule" ? (ui.draft || "") : selected.name, editing: ui.focus === "rule" });
+    fields.push({ type: "name", ...nameRect, text: ui.focus === "rule" ? (ui.draft || "") : displayName(selected.name), editing: ui.focus === "rule" });
     btn(hit, nameRect, { kind: "lfrule-rename" });
     label(tr("Rule"), y);
     let ax = cx + 262;
@@ -506,7 +506,7 @@ export function drawLootFilterPanel(ctx, L) {
     ctx.globalAlpha = r.enabled ? 1 : 0.45;
     ctx.fillStyle = "#e2e8f0";
     ctx.font = "12px monospace";
-    ctx.fillText(fit(ctx, r.name, row.w - 30 - 70 - 64), row.x + 30, row.y + 6);
+    ctx.fillText(fit(ctx, displayName(r.name), row.w - 30 - 70 - 64), row.x + 30, row.y + 6);
     ctx.fillStyle = ACTION_COLORS[r.action] || "#94a3b8";
     ctx.font = "10px monospace";
     ctx.fillText(tr(ACTION_LABELS[r.action] || r.action), row.x + 30, row.y + 21);
