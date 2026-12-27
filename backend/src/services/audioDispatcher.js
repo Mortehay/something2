@@ -4,40 +4,32 @@
 // audio_jobs rows into stored clips. Modelled on artDispatcher.js's drain
 // half (startDrain/stopDrain/runStatus) -- the differences follow directly
 // from audioJobQueue.js's own differences from art's queue:
-//   * ONE BOX REQUEST AT A TIME, not a worker pool. Art bounds concurrency
-//     because the image box can (carefully) take more than one request; the
-//     audio box's queue comment says the same GPU-headroom story applies
-//     here. Music/ambience are one job per request; sfx jobs (slice 3) are
-//     claimed in batches of up to AUDIO_SFX_PACK_SIZE and sent as ONE
-//     sfx-pack request (spec §2 "Packing": one model load for many cues).
-//   * GROUPED ORDER (music, ambience, sfx_realistic, sfx_retro) is entirely
-//     audioJobQueue's job (claimBatch orders by DRAIN_ORDER, id) -- this
-//     file only has to tell a packed (sfx) batch from a single job.
+//   * ONE JOB AT A TIME, in groups (music, ambience, sfx): forge-assets has one
+//     graphics card and one shared queue, so sending more at once gains nothing.
 //   * REQUEUE ORPHANS AT EVERY START, same reason as art: nodemon restarts on
 //     ANY backend edit, which kills a running drain mid-job and leaves its row
 //     stuck in 'running' until something notices. Doing it first, before the
 //     first claim, is the restart-recovery step -- a crash never loses a job,
 //     only costs it one attempt (audioJobQueue.requeueOrphans refunds that
 //     too).
-//   * PHASES (plan 2026-10-03). The box's GPU holds ONE model at a time, and
-//     the text model (prompts) and the audio models (clips) evicted each
-//     other job by job. A drain therefore runs CYCLES over the whole queue:
-//       1. switch the box to the text model, write every pending prompt;
-//       2. for each drain group with audio-ready jobs, in DRAIN_ORDER,
-//          switch the box to that group's model and drain the group;
+//     A sound already asked for is picked up again, not made twice (forgeAudio).
+//   * PHASES. A drain runs CYCLES over the whole queue:
+//       1. write every pending prompt with the text model;
+//       2. make the sounds of each drain group, in DRAIN_ORDER;
 //       3. repeat, until both phases come up empty.
-//     Work enqueued during the audio phase waits for the next cycle. A switch
-//     the box refuses (409: something else is queued or pinned) PAUSES the
-//     drain -- visible as `waiting` -- and is retried; it never fails a job.
+//     Work enqueued during phase 2 waits for the next cycle. The text model's
+//     box holds one model at a time: a switch it refuses (409: something else
+//     is queued or pinned) PAUSES the drain -- visible as `waiting` -- and is
+//     retried; it never fails a job.
 const audioJobQueue = require('./audioJobQueue');
 const audioGeneration = require('./audioGeneration');
 const { subjectExists, cueFor } = require('./audioSubjects');
-const remoteImage = require('./remoteImageProvider.js');
+const { createForgeAudio } = require('./forgeAudio');
 const rap = require('./remoteAudioProvider');
 const aiProviders = require('./aiProviders');
 const textProvider = require('./textProvider');
 const audioPrompts = require('./audioPrompts');
-const { writeSlotPrompt, loadStyles } = require('./audioPromptWriter');
+const { writeSlotPrompt } = require('./audioPromptWriter');
 const { loadPromptCatalog } = require('./audioPromptContext');
 
 // How many consecutive job failures end the drain rather than working
@@ -46,9 +38,9 @@ const { loadPromptCatalog } = require('./audioPromptContext');
 // Same reasoning as art's BREAKER_TRIP: one job failing repeatedly is a bad
 // subject and the queue's own MAX_ATTEMPTS already caps that (it stops being
 // retried and lands in 'failed'). Several DIFFERENT jobs failing back to back
-// is the BOX, not the subjects -- and once the box is down, ploughing through
+// is the SERVICE, not the subjects -- and once it is down, ploughing through
 // the rest of the queue just converts every remaining job into a failure at
-// whatever rate the box answers, wasting attempts on subjects that were fine.
+// whatever rate it answers, wasting attempts on subjects that were fine.
 // Only stopping bounds that; concurrency doesn't apply here since jobs run
 // one at a time already.
 //
@@ -61,24 +53,6 @@ function envInt(name, fallback) {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 const BREAKER_TRIP = () => envInt('AUDIO_BREAKER_TRIP', 3);
-
-// How many sfx jobs one sfx-pack request carries (spec §2 "Packing").
-const SFX_PACK_SIZE = () => envInt('AUDIO_SFX_PACK_SIZE', 12);
-
-// The highest take a duplicate answer may step to without spending an
-// attempt. The prompt writer gives many subjects the SAME entity text (seven
-// creatures' death slots share "a colossal stone titan crumbling into dust"),
-// and each sibling already used takes 0..k of it -- so a job can meet several
-// duplicate takes in a row through no fault of its own. Spending one of its
-// MAX_ATTEMPTS per take failed it at take 2. A duplicate is the box's cache
-// answering, not the job being bad, so the attempt is refunded up to this
-// take; past it the attempts budget applies again, which bounds the loop.
-const MAX_FREE_DUPLICATE_TAKE = () => envInt('AUDIO_MAX_FREE_DUPLICATE_TAKE', 16);
-
-function duplicateRefund(result) {
-  return result.duplicate && Number.isInteger(result.take) && result.take < MAX_FREE_DUPLICATE_TAKE()
-    ? { refundAttempt: true } : {};
-}
 
 // The longest the drain will sit waiting for a backoff to expire before
 // looking again. Not a cap on the backoff itself (fail() computes that) --
@@ -98,10 +72,6 @@ const MIN_IDLE_WAIT_MS = 250;
 // 2026-10-03: a box pinned by hand pauses the run until it is unpinned or
 // the run is stopped) -- it is visible as runStatus().waiting.
 const SWITCH_WAIT_MS = () => envInt('AUDIO_SWITCH_WAIT_MS', 5000);
-// SOMET-685. Held-card answers tolerated (each waited out for the idle time
-// the box names, ~2 min) before the drain stops as 'busy'. Reset by any clip.
-const MAX_HELD_WAITS = () => envInt('AUDIO_MAX_HELD_WAITS', 3);
-
 // A prompt job with no active text provider fails with this, rather than
 // waiting: waiting cannot fix configuration.
 const NO_TEXT_PROVIDER = 'no text provider — add one under AI Providers';
@@ -112,7 +82,7 @@ const NO_TEXT_MODEL = 'the text provider has no model set';
 // The default prompt step for one claimed prompt job: the real writer
 // (audioPromptWriter.writeSlotPrompt), box only -- there is no silent CPU
 // fallback in a batch. `cache` lives for one prompt phase, so the catalog
-// snapshot and the style list are read once per phase, not once per job.
+// snapshot is read once per phase, not once per job.
 // A job that is not forced and whose slot gained a non-empty prompt since it
 // was queued has nothing left to write: it is reported written without a
 // model call.
@@ -122,20 +92,12 @@ async function writeJobPrompt(db, job, deps, cache) {
   const { slot } = job;
   const before = await audioPrompts.getActive(db, kind, key, slot);
   if (!cache.catalog) cache.catalog = await loadPromptCatalog(db);
-  if (job.clip_kind !== 'sfx' && !cache.styles) {
-    const styles = await deps.loadStyles(db);
-    // An empty list (no audio provider, or the box did not answer) is not
-    // cached, so the next job asks again instead of the whole phase failing
-    // on one bad answer; this job gets the writer's "no styles known" error.
-    if (styles && (styles.music.length || styles.ambience.length)) cache.styles = styles;
-  }
   const cue = job.clip_kind === 'sfx' ? await cueFor(db, kind, key, slot) : null;
   const write = () => writeSlotPrompt(db, {
     kind, key, slot, hint: job.hint,
   }, {
     tp: deps.tp,
     catalog: cache.catalog,
-    styles: cache.styles || { music: [], ambience: [] },
     cue,
     boxOnly: true,
     // A hand edit saved while the model writes wins (writeSlotPrompt returns
@@ -159,18 +121,16 @@ async function writeJobPrompt(db, job, deps, cache) {
 const REAL_DEPS = {
   queue: audioJobQueue,
   generateForSlot: audioGeneration.generateForSlot,
-  generateSfxPackForJobs: audioGeneration.generateSfxPackForJobs,
-  resolveAudioProvider: audioGeneration.resolveAudioProvider,
+  ready: (db) => createForgeAudio({ pool: db }).configured,
   subjectExists,
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   now: () => Date.now(),
   // The phases (plan 2026-10-03). switchModel is the box's model gateway;
-  // the text provider is loaded the way textProvider.complete loads it; tp
-  // and loadStyles are what the default writePrompt hands the real writer.
+  // the text provider is loaded the way textProvider.complete loads it; tp is
+  // what the default writePrompt hands the real writer.
   switchModel: rap.switchModel,
   loadTextProvider: (db) => aiProviders.loadActiveProviderWithSecret(db, 'text'),
   tp: textProvider,
-  loadStyles: (db) => loadStyles(db),
   writePrompt: writeJobPrompt,
 };
 
@@ -198,26 +158,9 @@ async function sleepSliced(ms, self, deps) {
   }
 }
 
-// The NO_PROVIDER precondition, checked once before the loop claims anything.
-//
-// "No job can resolve a provider" is checked rather than assumed from "no
-// active audio provider" alone, because a job can carry its OWN provider_id
-// pin that resolves even while nothing is active -- refusing the whole drain
-// on that basis would silently strand a perfectly runnable pinned job. Cheap
-// and bounded (LIMIT 20 distinct pins): this runs once at drain start, not
-// per job, so it does not need to scale with queue size.
-async function hasResolvableProvider(db, deps) {
-  const active = await deps.resolveAudioProvider(db, null);
-  if (active) return true;
-  const pinned = await db.query(
-    `SELECT DISTINCT provider_id FROM audio_jobs
-      WHERE state = 'queued' AND provider_id IS NOT NULL LIMIT 20`,
-  );
-  for (const row of pinned.rows) {
-    // eslint-disable-next-line no-await-in-loop
-    if (await deps.resolveAudioProvider(db, row.provider_id)) return true;
-  }
-  return false;
+// Whether forge-assets is set up on this server. Without it no job can run.
+function ready(db, deps = defaultDeps) {
+  return deps.ready(db);
 }
 
 // A job's bookkeeping write (complete/fail) can itself throw -- e.g. FK 23503
@@ -245,59 +188,9 @@ async function bookkeep(db, deps, self, job, write) {
   }
 }
 
-// BUSY (HTTP 409/503) is the box saying "not now", not "this job is bad" --
-// spec §2 draws that line explicitly. A busy answer must not spend an attempt
-// and must not count toward the breaker.
+// The text model's box saying "not now" (409/503), not that anything is wrong.
 function isBusy(result) {
   return Boolean(result.retryable) && (result.status === 409 || result.status === 503);
-}
-
-// A REFUSAL is the box's "not now" for this call: busy (above), or the model
-// gateway refusing to load the model the call needs. The box reports the
-// latter as a FAILED job-log row too -- no status, providerFault set, the
-// gateway's text in the error (plan 2026-10-03 review) -- so it is told by
-// its text. A refusal never fails a job and never counts toward the breaker.
-//
-// SOMET-685: or the card held by a process outside the gateway ("Not enough
-// free VRAM ... Another process holds the card - usually llm-server's chat
-// model, which unloads after 2 idle minutes") -- the text model the prompt
-// phase just used. Nothing to switch to; only waiting frees it.
-function isRefusal(result) {
-  return isBusy(result) || rap.isGatewayRefusal(result.error) || remoteImage.isCardHeld(result.error);
-}
-// Only a PROVIDER FAULT counts toward the breaker (busy is handled before
-// this is ever asked). A provider fault is any of:
-//   * result.retryable -- a transport error, a client-side timeout, or (per
-//     callJson) a 409/503 that lost its "busy" status somewhere upstream; all
-//     are the box/network, not the subject.
-//   * result.status is a 5xx OTHER than 503 (500/502/504/...) -- the box
-//     itself errored, even though callJson only marks 409/503 retryable.
-//     Missing this was a real gap: a box answering 500 for every subject used
-//     to fail every job forever without ever tripping the breaker.
-//   * result.providerFault -- remoteAudioProvider's own signal for a fault
-//     that isn't an HTTP status at all: unusable JSON, the box's ledger
-//     reporting a failed generation (e.g. CUDA OOM), or a returned file that
-//     fails the OGG/duration check (the box's output being wrong, not the
-//     request).
-// A failure with NONE of these (a pinned-but-disabled provider, bad input, a
-// subject that no longer exists in the catalogue, an upload-only slot) says
-// nothing about the box's health, so it neither trips the breaker nor resets
-// the counter -- only a genuine success does that; three unrelated bad
-// subjects in a row must not silently reset a count a real outage is
-// building toward.
-function isProviderFault(result) {
-  // A duplicate (SOMET-592, I1: the box answered with a file this slot
-  // already has) is retryable but is the box working as designed, not a fault.
-  if (result.duplicate) return false;
-  return Boolean(result.retryable)
-    || (Number.isInteger(result.status) && result.status >= 500 && result.status !== 503)
-    || Boolean(result.providerFault);
-}
-
-// One claimed sfx job with a variant count other than the pack's.
-function isSoloSfx(jobs) {
-  return jobs.length === 1 && jobs[0].variants != null
-    && Number(jobs[0].variants) !== audioGeneration.DEFAULT_SFX_VARIANTS;
 }
 const errorText = (err) => (err && err.message ? err.message : String(err));
 
@@ -355,15 +248,14 @@ function runStatus() {
     // POST /admin/jobs with no scope requested), which claims across every
     // batch exactly as before. An array is the one or more batch_ids a
     // SCOPED drain (a single slot card's own Generate/Write click) will ever
-    // claim from -- see claimBatch's batchIds and runCovers below.
+    // claim from -- see claimNext's batchIds and runCovers below.
     scope: run.batchIds ? [...run.batchIds] : null,
   };
 }
 
-// Flags a stop; the loop checks it before every claim and inside every sleep
-// slice, so this is polled rather than cancelling anything in flight -- a job
-// already mid-generate finishes (or fails) normally rather than being cut off
-// with the box mid-render.
+// Flags a stop. The loop checks it before every claim, inside every sleep, and
+// while waiting for a sound: that job goes back to the queue, and the service
+// carries on with it, so the next start picks the finished sound up.
 function stopDrain() {
   if (run && run.running) run.stopping = true;
   return runStatus();
@@ -458,38 +350,10 @@ function startDrain(db, opts = {}) {
 
   // --- Model switching ------------------------------------------------------
   //
-  // `settledModel` is the model this drain last switched the box to (or
-  // tried to, see below) within the CURRENT phase or drain group; a switch
-  // to it again is skipped until a call is refused, which clears it. Every
-  // phase and group boundary clears it too, so each one switches afresh: the
-  // box (or a person in its UI) may have moved the card since, and a switch
-  // to the model already active is only the box re-pinning it. `learned` is the model a refusal named for a
-  // drain group ("requested X, but Y holds the card"), which then overrides
-  // the provider row's models_by_group entry for that group -- it covers the
-  // groups with no entry (the sfx engines) and an entry gone stale. `refusalSwitch`
-  // is the model the drain already switched to because of a refusal and has
-  // not seen a success since: a second refusal for it takes the ordinary
-  // busy path (attempt refunded, backoff, pause) instead of switching again,
-  // so a box that keeps refusing cannot spin the drain in a tight loop.
+  // `settledModel` is the model this drain last switched the text box to in
+  // the current prompt phase; a switch to it again is skipped until a call is
+  // refused, which clears it.
   let settledModel = null;
-  const learned = {};
-  let refusalSwitch = null;
-  // One warning per (group, learned model) per drain when a refusal-learned
-  // model replaces a different configured one.
-  const warnedOverrides = new Set();
-  function warnLearnedOverride(provider, group, model) {
-    const configured = provider && provider.models_by_group && provider.models_by_group[group];
-    if (!configured || model === configured || learned[group] !== model) return;
-    const key = `${group}|${model}`;
-    if (warnedOverrides.has(key)) return;
-    warnedOverrides.add(key);
-    console.warn(`audio drain: ${group} is configured for ${configured} but the box asked for ${model}; using ${model}`);
-  }
-  let pendingSwitch = null;
-  // SOMET-685. Held-card answers since the last generated clip, and how long
-  // the next 'held' pause lasts.
-  let heldHits = 0;
-  let heldWaitMs = 0;
 
   // Make `model` the box's model. True once it is (or once the box answered
   // something other than busy -- an old box with no gateway, say: the drain
@@ -527,47 +391,6 @@ function startDrain(db, opts = {}) {
     }
   }
 
-  // A busy answer from an audio call. When it names the model it wanted and
-  // the drain has not already switched to that model for a refusal, the
-  // jobs are released (attempt refunded, no backoff), the model is learned
-  // for their group and switched to before the next claim -- 'switch'.
-  // Otherwise null: the caller takes the ordinary busy path.
-  async function refusedFor(jobs, result, provider) {
-    // SOMET-685. A held card: released (attempt refunded, no backoff) and
-    // waited out for the time the box names -- 'held'. Bounded: after
-    // MAX_HELD_WAITS held answers with nothing generated, 'busy' ends the
-    // drain, so a box that never lets go cannot cycle it forever.
-    if (remoteImage.isCardHeld(result.error)) {
-      try {
-        await deps.queue.release(db, jobs.map((j) => j.id));
-      } catch (err) {
-        console.error('audio drain: could not release jobs refused for a held card', err);
-        self.error = errorText(err);
-      }
-      heldHits += 1;
-      if (heldHits > MAX_HELD_WAITS()) {
-        self.error = `the GPU box's card is still held by another process after ${MAX_HELD_WAITS()} waits `
-          + `(${result.error}). It is busy, not down; the jobs are still queued.`;
-        return 'busy';
-      }
-      heldWaitMs = Math.max(heldWaitMs, remoteImage.cardHeldWaitMs(result.error));
-      return 'held';
-    }
-    settledModel = null;
-    const wanted = rap.requestedModel(result.error);
-    if (!wanted || refusalSwitch === wanted || !provider) return null;
-    try {
-      await deps.queue.release(db, jobs.map((j) => j.id));
-    } catch (err) {
-      // Still 'running'; the next drain's requeueOrphans picks them up.
-      console.error('audio drain: could not release jobs refused for another model', err);
-      self.error = errorText(err);
-    }
-    learned[jobs[0].drain_group] = wanted;
-    refusalSwitch = wanted;
-    pendingSwitch = { model: wanted, provider };
-    return 'switch';
-  }
   // A provider fault just happened: 'breaker' when it is the one that trips.
   function recordFault() {
     consecutiveFailures += 1;
@@ -588,10 +411,9 @@ function startDrain(db, opts = {}) {
 
   // One job's successful result -> done. True when the write succeeded.
   async function completeJob(job, result) {
-    if (!(await bookkeep(db, deps, self, job, () => deps.queue.complete(db, job.id, result.clip.id)))) return false;
+    if (!(await bookkeep(db, deps, self, job, () => deps.queue.complete(db, job.id, result.clip ? result.clip.id : null)))) return false;
     self.done += 1;
     self.lastProgressAt = new Date().toISOString();
-    refusalSwitch = null;
     return true;
   }
 
@@ -654,14 +476,9 @@ function startDrain(db, opts = {}) {
     return undefined;
   }
 
-  // Each handler below returns what the loop does next: undefined (claim the
-  // next batch), 'pause' (the box was busy: sleep before claiming again, so
-  // the very next claim doesn't immediately hammer the same busy box),
-  // 'switch' (the box refused for another model: switch to it, then claim --
-  // see refusedFor) or 'breaker' (stop the drain).
-
-  // A music/ambience job: one box call.
-  async function runSingle(job) {
+  // Makes one job's sounds. Returns what the loop does next: undefined (claim
+  // the next job), 'pause' (sleep one backoff first), 'stopped' or 'breaker'.
+  async function runSound(job) {
     self.current = {
       id: job.id,
       subject_kind: job.subject_kind,
@@ -671,217 +488,48 @@ function startDrain(db, opts = {}) {
       task: 'audio',
       started_at: new Date().toISOString(),
     };
-
-    // A thrown exception anywhere in resolving the provider or generating
-    // the clip is treated as retryable:false with its message -- an
-    // unexpected exception is our own bug or a hard box fault, not a "try
-    // again in a minute" condition, and it must not take the whole drain
-    // down (that is what the top-level catch is for; this one is scoped to a
-    // single job).
     let result;
-    let provider = null;
     try {
-      // A job can sit queued while its world/biome is deleted or renamed
-      // (subjects are keyed by name). Generating for it would burn box time
-      // on a clip that can never be bound, so it fails up front --
-      // retryable:false with no status/providerFault, so it does not count
-      // toward the breaker either.
-      const exists = await deps.subjectExists(db, job.subject_kind, job.subject_key, job.slot);
-      // job.provider_id resolves that pin; null falls through to the active
-      // audio provider (resolveAudioProvider's own contract).
-      provider = exists ? await deps.resolveAudioProvider(db, job.provider_id ?? null) : null;
-      if (!exists) {
-        result = { ok: false, error: 'subject no longer exists', retryable: false };
-      } else if (!provider) {
-        result = { ok: false, error: 'no audio provider', retryable: false };
-      } else {
-        result = await deps.generateForSlot(db, provider, {
+      // A world or creature can be deleted or renamed while its job waits.
+      if (await deps.subjectExists(db, job.subject_kind, job.subject_key, job.slot)) {
+        result = await deps.generateForSlot(db, {
+          ref: job.id,
           subjectKind: job.subject_kind,
           subjectKey: job.subject_key,
           slot: job.slot,
           clipKind: job.clip_kind,
           style: job.style,
           prompt: job.prompt,
-          slots: job.slots,
-          // sfx (a solo job -- see audioJobQueue.claimBatch): the engine it was
-          // queued with and its own variant count; null -> the default.
-          engine: job.engine || undefined,
-          variants: job.variants == null ? undefined : job.variants,
-          // audio_jobs.seed is bigint; pg returns it as a string, so a bare
-          // job.seed would hand generateForSlot "123" instead of 123.
-          // Number() on a present seed, undefined (not null) when absent, so
-          // generateForSlot's own Number.isInteger check picks a random seed
-          // the same way it does for a hand-typed request.
+          variants: job.variants,
+          // bigint comes back from pg as a string.
           seed: job.seed == null ? undefined : Number(job.seed),
-        });
+        }, { stopped: () => self.stopping });
+      } else {
+        result = { ok: false, error: 'subject no longer exists', retryable: false };
       }
     } catch (err) {
       result = { ok: false, error: errorText(err), retryable: false };
     }
 
     if (result.ok) {
-      if (await completeJob(job, result)) { consecutiveFailures = 0; heldHits = 0; }
+      if (await completeJob(job, result)) consecutiveFailures = 0;
+      if (result.error) self.error = result.error;
       return undefined;
     }
-    // Busy: refundAttempt undoes the claim's increment, and it never reaches
-    // the breaker -- three subjects in a row failing on a busy box says
-    // nothing about whether the box is actually broken.
-    if (isRefusal(result)) {
-      const switching = await refusedFor([job], result, provider);
-      if (switching) return switching;
-      await failJob(job, result, { retryable: true, refundAttempt: true });
-      return 'pause';
+    if (result.stopped) {
+      await bookkeep(db, deps, self, job, () => deps.queue.release(db, [job.id]));
+      return 'stopped';
     }
-    await failJob(job, result);
-    return isProviderFault(result) ? recordFault() : undefined;
+    // Busy or away says nothing about the job, so its attempt is given back.
+    // Only faults count towards the breaker, and only a finished job resets it.
+    await failJob(job, result, { refundAttempt: Boolean(result.busy || result.away) });
+    if (result.busy) return 'pause';
+    return result.fault ? recordFault() : undefined;
   }
 
-  // An sfx batch (slice 3): every job of one drain group and provider, sent
-  // as ONE sfx-pack request. Per-job refusals and per-item failures cost only
-  // their own job; a whole-pack failure is ONE provider outcome, so a
-  // faulting pack of 12 counts toward the breaker once, not 12 times.
-  async function runPack(jobs) {
-    const head = jobs[0];
-    self.current = {
-      id: head.id,
-      subject_kind: head.subject_kind,
-      subject_key: head.subject_key,
-      slot: head.slot,
-      drain_group: head.drain_group,
-      pack_size: jobs.length,
-      task: 'audio',
-      started_at: new Date().toISOString(),
-    };
-
-    const live = [];
-    for (const job of jobs) {
-      let exists;
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        exists = await deps.subjectExists(db, job.subject_kind, job.subject_key, job.slot);
-      } catch (err) {
-        // eslint-disable-next-line no-await-in-loop
-        await failJob(job, { error: errorText(err), retryable: false });
-        continue;
-      }
-      if (exists) live.push(job);
-      // eslint-disable-next-line no-await-in-loop
-      else await failJob(job, { error: 'subject no longer exists', retryable: false });
-    }
-    if (!live.length) return undefined;
-
-    let out;
-    let provider = null;
-    try {
-      // claimBatch never mixes provider pins, so the head's pin is the batch's.
-      provider = await deps.resolveAudioProvider(db, head.provider_id ?? null);
-      if (!provider) {
-        // eslint-disable-next-line no-await-in-loop
-        for (const job of live) await failJob(job, { error: 'no audio provider', retryable: false });
-        return undefined;
-      }
-      out = await deps.generateSfxPackForJobs(db, provider, live, {
-        // bigint comes back as a string; undefined -> a random seed.
-        seed: head.seed == null ? undefined : Number(head.seed),
-      });
-    } catch (err) {
-      const result = { ok: false, error: errorText(err), retryable: false };
-      // eslint-disable-next-line no-await-in-loop
-      for (const job of live) await failJob(job, result);
-      return undefined;
-    }
-
-    // Upload-only / cue not offered: never sent, never counted.
-    // eslint-disable-next-line no-await-in-loop
-    for (const { job, result } of out.refused) await failJob(job, result);
-    if (out.packFailure) return settlePackFailure(out.sent, out.packFailure, provider);
-
-    let anyOk = false;
-    let anyFault = false;
-    const refused = [];
-    for (const { job, result } of out.results) {
-      if (result.ok) {
-        // eslint-disable-next-line no-await-in-loop
-        if (await completeJob(job, result)) anyOk = true;
-      } else if (isRefusal(result)) {
-        // Settled below, together: never failed, never a fault.
-        refused.push({ job, result });
-      } else {
-        // eslint-disable-next-line no-await-in-loop
-        await failJob(job, result, duplicateRefund(result));
-        if (isProviderFault(result)) anyFault = true;
-      }
-    }
-    let next;
-    if (refused.length) {
-      next = await refusedFor(refused.map((x) => x.job), refused[0].result, provider);
-      if (!next) {
-        // eslint-disable-next-line no-await-in-loop
-        for (const { job, result } of refused) await failJob(job, result, { retryable: true, refundAttempt: true });
-        next = 'pause';
-      }
-    }
-    if (anyOk) {
-      consecutiveFailures = 0;
-      heldHits = 0;
-      return next;
-    }
-    if (anyFault) return recordFault() || next;
-    return next;
-  }
-
-  // The box refused the pack as a whole; `sent` are the jobs it held.
-  async function settlePackFailure(sent, pack, provider) {
-    if (isRefusal(pack)) {
-      const switching = await refusedFor(sent.map((x) => x.job), pack, provider);
-      if (switching) return switching;
-      // eslint-disable-next-line no-await-in-loop
-      for (const { job } of sent) await failJob(job, pack, { retryable: true, refundAttempt: true });
-      return 'pause';
-    }
-    if (pack.unknownCue) {
-      // One unknown cue fails the WHOLE pack (spec §2). Only the jobs that
-      // sent it are at fault -- our models_cache is stale for that cue, and
-      // retrying it would fail the same way. The rest were never tried:
-      // released (attempt refunded, no backoff) so the next claim re-sends
-      // them without the offending cue.
-      const bad = sent.filter((x) => x.cue === pack.unknownCue);
-      if (bad.length) {
-        // eslint-disable-next-line no-await-in-loop
-        for (const { job } of bad) await failJob(job, { error: pack.error, retryable: false });
-        const rest = sent.filter((x) => x.cue !== pack.unknownCue).map((x) => x.job);
-        try {
-          await deps.queue.release(db, rest.map((j) => j.id));
-        } catch (err) {
-          // Still 'running'; the next drain's requeueOrphans picks them up.
-          console.error('audio drain: could not release the rest of an unknown-cue pack', err);
-          self.error = errorText(err);
-        }
-        return undefined;
-      }
-    }
-    // eslint-disable-next-line no-await-in-loop
-    for (const { job } of sent) await failJob(job, pack);
-    // An unknown cue we never sent is the box misbehaving, not our request.
-    return isProviderFault(pack) || pack.unknownCue ? recordFault() : undefined;
-  }
-
-  // What a handler asked for after one claim: 'pause' sleeps one backoff
-  // before claiming again (the box was busy), 'switch' makes the model a
-  // refusal named the box's model first. 'stopped' when a stop landed.
+  // 'pause' sleeps one backoff before claiming again. 'stopped' when a stop landed.
   async function afterClaim(next) {
-    if (next === 'held') {
-      self.waiting = { model: null, reason: 'the GPU card is held by another process', since: new Date().toISOString() };
-      await sleepSliced(heldWaitMs, self, deps);
-      self.waiting = null;
-      heldWaitMs = 0;
-    } else if (next === 'pause') {
-      await sleepSliced(deps.queue.backoffMs(1), self, deps);
-    } else if (next === 'switch' && pendingSwitch) {
-      const { model, provider } = pendingSwitch;
-      pendingSwitch = null;
-      if (!(await ensureModel(model, provider))) return 'stopped';
-    }
+    if (next === 'pause') await sleepSliced(deps.queue.backoffMs(1), self, deps);
     return self.stopping ? 'stopped' : undefined;
   }
 
@@ -902,7 +550,7 @@ function startDrain(db, opts = {}) {
       // eslint-disable-next-line no-await-in-loop
       if (textModel && !(await ensureModel(textModel, textProv))) return 'stopped';
       // eslint-disable-next-line no-await-in-loop
-      const [job] = await deps.queue.claimBatch(db, 1, { phase: 'prompt', batchIds: self.batchIds });
+      const job = await deps.queue.claimNext(db, { phase: 'prompt', batchIds: self.batchIds });
       if (!job) return 'ran';
       // eslint-disable-next-line no-await-in-loop
       const next = await runPrompt(job, textProv, cache);
@@ -912,62 +560,33 @@ function startDrain(db, opts = {}) {
     }
   }
 
-  // Phase 2: each drain group with audio-ready jobs, in DRAIN_ORDER, under
-  // that group's model. 'idle', 'ran', 'stopped' or 'breaker'.
+  // Phase 2: the sounds, in DRAIN_ORDER. 'idle', 'ran', 'stopped' or 'breaker'.
   async function audioPhase() {
     let ran = false;
-    for (const group of audioJobQueue.DRAIN_ORDER) {
+    for (;;) {
       if (self.stopping) return 'stopped';
       // eslint-disable-next-line no-await-in-loop
-      if (!(await deps.queue.hasClaimable(db, { phase: 'audio', group, batchIds: self.batchIds }))) continue;
+      const job = await deps.queue.claimNext(db, { phase: 'audio', batchIds: self.batchIds });
+      if (!job) return ran ? 'ran' : 'idle';
       ran = true;
       self.phase = 'audio';
-      // The active audio provider is the box the switch goes to; with none
-      // (only pinned jobs) there is no up-front switch, and a refusal still
-      // names the model through the job's own provider.
       // eslint-disable-next-line no-await-in-loop
-      const switchProv = await deps.resolveAudioProvider(db, null);
-      settledModel = null; // a group boundary always switches (see settledModel)
-      for (;;) {
-        if (self.stopping) return 'stopped';
-        const model = rap.modelForGroup(switchProv, group, learned);
-        warnLearnedOverride(switchProv, group, model);
-        // eslint-disable-next-line no-await-in-loop
-        if (!(await ensureModel(model, switchProv))) return 'stopped';
-        // eslint-disable-next-line no-await-in-loop
-        const jobs = await deps.queue.claimBatch(db, SFX_PACK_SIZE(), { phase: 'audio', group, batchIds: self.batchIds });
-        if (!jobs.length) break;
-        // eslint-disable-next-line no-await-in-loop
-        // A solo sfx job (its own variant count, see claimBatch) is claimed
-        // alone and takes generateForSlot's single-call sfx path -- the one
-        // the slot card's synchronous Generate always used.
-        const packed = audioJobQueue.PACKED_GROUPS.includes(group) && !isSoloSfx(jobs);
-        const next = packed ? await runPack(jobs) : await runSingle(jobs[0]);
-        self.current = null;
-        if (next === 'breaker' || next === 'busy') return next;
-        // eslint-disable-next-line no-await-in-loop
-        if ((await afterClaim(next)) === 'stopped') return 'stopped';
-      }
+      const next = await runSound(job);
+      self.current = null;
+      if (next === 'breaker' || next === 'stopped') return next;
+      // eslint-disable-next-line no-await-in-loop
+      if ((await afterClaim(next)) === 'stopped') return 'stopped';
     }
-    return ran ? 'ran' : 'idle';
   }
   (async () => {
     try {
-      // RESTART RECOVERY, BEFORE the NO_PROVIDER precondition. A nodemon
-      // reload (any backend edit) kills a running drain mid-job and leaves
-      // its row stuck in 'running'; requeueing it first means a crash never
-      // loses a job (only costs it one refunded attempt) AND means the
-      // precondition below sees that row as 'queued' -- an orphan whose own
-      // provider_id pin is the only thing that resolves must not be mistaken
-      // for "nothing to run".
+      // RESTART RECOVERY. A nodemon reload (any backend edit) kills a running
+      // drain mid-job and leaves its row stuck in 'running'.
       self.requeuedOrphans = await deps.queue.requeueOrphans(db);
 
-      const resolvable = await hasResolvableProvider(db, deps);
-      if (!resolvable) {
-        const err = new Error(
-          'no audio provider is active and no queued job pins one that resolves',
-        );
-        err.code = 'NO_PROVIDER';
+      if (!(await ready(db, deps))) {
+        const err = new Error('Forge Assets is not set up on this server');
+        err.code = 'NOT_CONFIGURED';
         throw err;
       }
 
@@ -982,7 +601,7 @@ function startDrain(db, opts = {}) {
         self.phase = null;
         self.current = null;
         if (audio === 'stopped') { self.stoppedReason = 'stopped'; break; }
-        if (audio === 'breaker' || audio === 'busy') { self.stoppedReason = audio; break; }
+        if (audio === 'breaker') { self.stoppedReason = audio; break; }
         if (prompted === 'idle' && audio === 'idle') {
           // Nothing claimable does not mean the queue is empty -- it also
           // happens when every remaining job is sitting out its retry
@@ -1001,11 +620,11 @@ function startDrain(db, opts = {}) {
       }
     } catch (err) {
       // Anything that escaped the per-job handlers above (requeueOrphans,
-      // claimBatch, the NO_PROVIDER precondition, a DB connection drop) ends
+      // claimNext, forge-assets not being set up, a DB connection drop) ends
       // the whole drain rather than the loop retrying forever against a
       // database it can no longer reach.
       self.error = err && err.message ? err.message : String(err);
-      if (err && err.code === 'NO_PROVIDER') self.stoppedReason = 'no_provider';
+      if (err && err.code === 'NOT_CONFIGURED') self.stoppedReason = 'not_configured';
       else if (!self.stoppedReason) self.stoppedReason = 'error';
     } finally {
       self.current = null;
@@ -1029,14 +648,7 @@ module.exports = {
   runCovers,
   __resetRun,
   __setDeps,
-  // Exported so audioRoutes.js's dispatch/enqueue-with-start preflight (the
-  // "would startDrain immediately hit NO_PROVIDER?" check, answered BEFORE
-  // starting rather than discovered asynchronously) shares this exact
-  // precondition instead of carrying its own copy of the same query and
-  // active-then-pinned loop. Callers outside startDrain pass their own
-  // `deps` (at least a `resolveAudioProvider`); REAL_DEPS is only the
-  // fallback startDrain itself uses.
-  hasResolvableProvider,
+  ready,
   NO_TEXT_PROVIDER,
   NO_TEXT_MODEL,
 };

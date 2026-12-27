@@ -22,27 +22,27 @@ describe('drainActivity', () => {
           task: 'prompt', subject_kind: 'creature', subject_key: 'Woodland Miniboss', slot: 'attack', started_at: ago(5),
         },
       },
-      stats: { groups: { music: { prompts: 9 }, sfx_realistic: { prompts: 720 } } },
+      stats: { groups: { music: { prompts: 9 }, sfx: { prompts: 720 } } },
     }, now);
     expect(a.step).toContain('729 left, 40 written this run');
     expect(a.current).toBe('writing prompt for creature/Woodland Miniboss · attack — 5s');
     expect(a.last).toBe('last job finished 7s ago');
   });
 
-  it('names an audio pack and says nothing finished yet when nothing has', () => {
+  it('names the sound being made and says nothing finished yet when nothing has', () => {
     const a = drainActivity({
       run: {
         running: true,
         phase: 'audio',
         started_at: ago(65),
         current: {
-          task: 'audio', subject_kind: 'creature', subject_key: 'Wolf', slot: 'hit', pack_size: 12, started_at: ago(65),
+          task: 'audio', subject_kind: 'creature', subject_key: 'Wolf', slot: 'hit', started_at: ago(65),
         },
       },
       stats: { groups: {} },
     }, now);
     expect(a.step).toBe('Step 2 of 2 — generating audio.');
-    expect(a.current).toBe('generating creature/Wolf · hit (+11 more in this pack) — 1m 05s');
+    expect(a.current).toBe('generating creature/Wolf · hit — 1m 05s');
     expect(a.last).toBe('no job finished yet (started 1m 05s ago)');
   });
 

@@ -108,7 +108,7 @@ async function allSlots(db) {
   return out;
 }
 
-async function run(db, opts, { log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), write = writer.writeSlotPrompt, loadStyles = writer.loadStyles } = {}) {
+async function run(db, opts, { log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), write = writer.writeSlotPrompt } = {}) {
   const [everySlot, active, catalog] = await Promise.all([allSlots(db), audioPrompts.listAllActive(db), loadPromptCatalog(db)]);
   // `keys`: only these subject keys (a canary over named subjects, or a test
   // over subjects it created) -- applied before the per-slot cue lookup.
@@ -129,7 +129,6 @@ async function run(db, opts, { log = console.log, sleep = (ms) => new Promise((r
     for (const s of todo) log(`  ${s.id}: ${currentByKey.get(s.id)}`);
     return { dryRun: true, todo: todo.length };
   }
-  const styles = await loadStyles(db);
   const results = [];
   let consecutive = 0;
   let busyWaits = 0;
@@ -141,7 +140,7 @@ async function run(db, opts, { log = console.log, sleep = (ms) => new Promise((r
     const r = await write(db, {
       kind: s.kind, key: s.key, slot: s.slot, hint: snap ? snap.hint : null,
     }, {
-      catalog, styles, cue: cues.get(s.id), boxOnly: Boolean(opts.boxOnly), expectActiveId: snap ? snap.id : null,
+      catalog, cue: cues.get(s.id), boxOnly: Boolean(opts.boxOnly), expectActiveId: snap ? snap.id : null,
     });
     if (!r.ok && r.busy && opts.boxOnly) {
       if (busyWaits === 0) busySince = Date.now();

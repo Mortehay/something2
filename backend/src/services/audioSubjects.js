@@ -24,18 +24,9 @@ const SKILLS_BY_ID = new Map(SKILLS.map((s) => [s.id, s]));
 
 const ATTACK_KINDS = ['melee', 'ranged', 'magic'];
 
-// spec §4's slot -> cue table for attack_type, keyed by attack kind because
-// the cue genuinely differs per subject (melee `use` is not ranged `use`) --
-// unlike creature/world_point below, where the same map applies to every
-// subject of that kind. SOMET-627: ranged `use` (a bow/throw release) was the
-// one slot here with no cue on the box; spec §4 flagged it as a gap and
-// suggested `shoot` as the cue name for when the box adds it, so that is what
-// is wired here. sfxRequestFor (audioGeneration.js) still cross-checks the
-// active provider's own discovered `models_cache` before ever calling the
-// box, so a registry entry for a cue the box has not actually reported yet
-// fails the same safe way ("upload only") instead of sending a request the
-// box would reject -- this entry is therefore correct to ship ahead of the
-// box itself gaining the cue.
+// The cue of each attack_type slot, keyed by attack kind because it differs per
+// subject (a melee `use` is a slash, a ranged one a shot). What each cue sounds
+// like is in forgeSoundPrompt.CUES.
 const ATTACK_TYPE_CUES = {
   melee: { use: 'slash', hit: 'hit' },
   ranged: { use: 'shoot', hit: 'hit' },
@@ -45,9 +36,7 @@ const ATTACK_TYPE_CUES = {
 // entityPhrase's text for the attack_type kind, per (kind, slot) -- the spec
 // §4 table gives each slot its own phrase ("a steel sword" is a swing, "a
 // blade on a creature" is a hit; a `hit` cue sent "a steel sword" tends
-// toward a clang). ranged/use now has a cue (SOMET-627) and reuses the
-// ranged/hit phrase ("an arrow") rather than inventing a new one -- the two
-// slots already shared this phrase even while `use` was upload-only.
+// toward a clang).
 const ATTACK_TYPE_PHRASE = {
   melee: { use: 'a steel sword', hit: 'a blade on a creature' },
   ranged: { use: 'an arrow', hit: 'an arrow' },
@@ -84,19 +73,10 @@ const SUBJECT_KINDS = {
       nearby: 'sfx', attack: 'sfx', hurt: 'sfx', death: 'sfx',
       spawn: 'sfx', presence: 'sfx', phase: 'sfx', enrage: 'sfx',
     },
-    // Fixed: the same cue applies to every creature (spec §4 table). `nearby`
-    // and `attack` (SOMET-627) now carry `idle`/`attack` -- the exact cue
-    // names spec §4 suggested for when the box gained them, so this is data
-    // only, not a new mechanism. As with ranged `use` above, sfxRequestFor
-    // still refuses as upload-only if the active provider's models_cache has
-    // not reported `cue:idle`/`cue:attack`, so shipping this ahead of the box
-    // cannot send it a cue it does not know. The four boss slots still have
-    // no cue (the box's documented vocabulary is slash/hit/pickup/spell/
-    // footstep/ui_click/miss/chest_open/death/waypoint, plus idle/attack/
-    // shoot once reported), so they stay upload only.
+    // Fixed: the same cue applies to every creature.
     cues: {
       nearby: 'idle', attack: 'attack', hurt: 'hit', death: 'death',
-      spawn: null, presence: null, phase: null, enrage: null,
+      spawn: 'spawn', presence: 'presence', phase: 'phase', enrage: 'enrage',
     },
     list: async (db) => (await db.query(
       'SELECT name FROM entity_types WHERE is_creature ORDER BY name')).rows.map((r) => r.name),
@@ -180,23 +160,12 @@ const SUBJECT_KINDS = {
   // presence-style (AudioEngine.tickNearby), same mechanism as a loopable
   // world point or a boss's own `presence`. `pulse` is a periodic ambient
   // bed too (no client trigger wired yet -- reserved for a future per-tick
-  // cue). Both are 'ambience' clipKind, NOT 'sfx': the box's sfx path is
-  // strictly cue-based (spec §4's fixed vocabulary -- slash/hit/death/...),
-  // and there is no such cue for "a generic magical aura", so registering
-  // them as 'sfx' made every generation attempt refuse with "upload only"
-  // before ever reaching the box (found live 2026-10-11, generating audio
-  // for S8's aura follow-up). 'ambience', like world/biome's own ambience
-  // slots, is free-text: it sends the slot's STORED PROMPT straight to the
-  // box with no cue at all -- exactly the path buildContext's 'aura' case
-  // (side/element phrasing) already feeds correctly.
-  // `apply` is a genuine one-shot sfx tied to a specific moment (the local
-  // player entering the aura) -- cue-shaped, same as creature nearby/attack
-  // or any boss slot. The box has no cue for it either, so it stays
-  // deliberately upload-only, same posture as those.
+  // cue). Both are 'ambience' clips: their text describes the whole sound.
+  // `apply` is a one-shot, played when the local player enters the aura.
   aura: {
     label: 'Auras',
     slots: { loop: 'ambience', pulse: 'ambience', apply: 'sfx' },
-    cues: { apply: null },
+    cues: { apply: 'aura' },
     list: async (db) => (await db.query('SELECT name FROM aura_effects ORDER BY name')).rows.map((r) => r.name),
     exists: async (db, keys) => new Set((await db.query(
       'SELECT name FROM aura_effects WHERE name = ANY($1::text[])', [keys])).rows.map((r) => r.name)),
@@ -212,15 +181,11 @@ const SUBJECT_KINDS = {
   // shape `aura` keys on), never the caster's creature type: the same
   // skill (e.g. Magma Slam) is bound to several different creatures at
   // different power_scale, and its sound is a property of the SKILL, not
-  // of whoever is currently casting it. All three slots are genuine
-  // one-shot sfx (not a loop/ambience, unlike aura's `loop`/`pulse` --
-  // see the S5-era fix note on that), so this does NOT repeat that
-  // mistake; they stay upload-only (no box cue) by default, same posture
-  // as creature's own boss slots (spawn/presence/phase/enrage).
+  // of whoever is currently casting it. All three slots are one-shots.
   creature_skill: {
     label: 'Creature Skills',
     slots: { telegraph: 'sfx', use: 'sfx', hit: 'sfx' },
-    cues: { telegraph: null, use: null, hit: null },
+    cues: { telegraph: 'telegraph', use: 'cast', hit: 'hit' },
     list: async (db) => (await db.query('SELECT name FROM creature_skills ORDER BY name')).rows.map((r) => r.name),
     exists: async (db, keys) => new Set((await db.query(
       'SELECT name FROM creature_skills WHERE name = ANY($1::text[])', [keys])).rows.map((r) => r.name)),
@@ -311,15 +276,17 @@ async function weaponAttackKind(db, name) {
   return attackKindOf({ name: row.name, kind: row.kind, ammo_type_id: row.ammo_type_id });
 }
 
-// The cue to send the box for one (kind, key, slot) -- null means "no cue on
-// the box today", i.e. upload-only (spec §4). Never throws on an unknown
-// kind/slot/key; callers that need to distinguish "no cue" from "not a real
-// subject" already validated with isKnownSlot/subjectExists first.
+// The cue of one (kind, key, slot) -- null means the slot has none, so it can
+// only take an upload. Never throws on an unknown kind/slot/key; callers that
+// need to tell "no cue" from "not a real subject" already validated with
+// isKnownSlot/subjectExists first.
 async function cueFor(db, kind, key, slot) {
   if (!isKnownSlot(kind, slot)) return null;
   switch (kind) {
     case 'creature': return SUBJECT_KINDS.creature.cues[slot] ?? null;
     case 'world_point': return SUBJECT_KINDS.world_point.cues[slot] ?? null;
+    case 'aura': return SUBJECT_KINDS.aura.cues[slot] ?? null;
+    case 'creature_skill': return SUBJECT_KINDS.creature_skill.cues[slot] ?? null;
     case 'attack_type': {
       const c = ATTACK_TYPE_CUES[key];
       return c ? (c[slot] ?? null) : null;
@@ -341,7 +308,13 @@ async function cueFor(db, kind, key, slot) {
   }
 }
 
-// The `entity` text sent alongside a cue (spec §4 table). Subjects are keyed
+// The action a cue stands for. A creature being hurt shares the `hit` cue with
+// weapons, but it is the creature that is heard, not the blow.
+function soundActionFor(kind, slot, cue) {
+  return kind === 'creature' && slot === 'hurt' ? 'hurt' : cue;
+}
+
+// The thing that makes the sound, for a slot with no stored text. Subjects are keyed
 // by name already, so most kinds need no lookup at all; skill is the one
 // exception (its key is an id, not a display name). `slot` matters only for
 // attack_type, whose phrase differs per slot; without one it falls back to
@@ -399,6 +372,7 @@ module.exports = {
   slotsBySubject,
   BOSS_SLOTS,
   cueFor,
+  soundActionFor,
   entityPhrase,
   itemCues,
   skillCues,

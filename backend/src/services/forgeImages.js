@@ -44,11 +44,6 @@ async function toGamePng(buffer, { object, width, height }) {
   return remote.trimForStorage(image, 'object').buffer;
 }
 
-// jsonb does not keep key order, so requests are compared key by key.
-function sameRequest(row, args) {
-  return Object.keys(args).every((k) => row.request[k] === args[k]);
-}
-
 function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ pool, client }), store = assetStore, pollMs = POLL_MS, waitMs = WAIT_MS }) {
   const storing = new Map();
 
@@ -89,19 +84,6 @@ function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ 
     return jobs.submit({ tool: 'generate_image', purpose, ref, label, args, userId });
   }
 
-  // Picks up this ref's job from before a restart when it asks for the same picture.
-  // resumeOpenOnly: a finished one is made again, for callers whose ref is not one attempt.
-  async function startOrResume(spec) {
-    const last = await jobs.latest(spec.purpose, spec.ref);
-    if (last) {
-      const same = sameRequest(last, spec.args) && last.concept === await jobs.concept();
-      const open = !TERMINAL.includes(last.state);
-      if (same && (open || (last.state === 'done' && !spec.resumeOpenOnly))) return last;
-      if (open) await jobs.cancel(last.id);
-    }
-    return start(spec);
-  }
-
   // The job document the Tile and Entity editors poll.
   async function document(jobId) {
     const id = Number(String(jobId).slice(JOB_PREFIX.length));
@@ -126,14 +108,9 @@ function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ 
 
   // Waits for the picture. Throws with the reason when there is none.
   async function make(spec) {
-    let row = await startOrResume(spec);
-    const until = Date.now() + waitMs;
-    while (!TERMINAL.includes(row.state)) {
-      if (Date.now() >= until) throw new Error('Forge Assets is still busy with this picture; it is picked up again on the next try.');
-      await new Promise((r) => { setTimeout(r, pollMs); }); // eslint-disable-line no-await-in-loop
-      row = await jobs.refresh(row.id); // eslint-disable-line no-await-in-loop
-    }
-    if (row.state !== 'done') throw new Error(row.error || `Forge Assets: the job was ${row.state}.`);
+    // resumeOpenOnly: for callers whose ref is not one attempt, a finished picture is made again.
+    const started = await jobs.startOrResume({ ...spec, tool: 'generate_image' }, { reuseDone: () => !spec.resumeOpenOnly });
+    const row = await jobs.wait(started, { everyMs: pollMs, waitMs });
     const result = await finish(row);
     if (result.error) throw new Error(result.error);
     if (result.warning) throw new Error(`Forge Assets found a problem in the picture: ${result.warning}`);

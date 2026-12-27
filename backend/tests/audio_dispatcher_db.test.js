@@ -4,7 +4,6 @@ const { Pool } = require('pg');
 const { withAdvisoryLock, AUDIO_JOBS_LOCK_KEY } = require('./helpers/advisoryLock.js');
 const q = require('../src/services/audioJobQueue');
 const d = require('../src/services/audioDispatcher');
-const gen = require('../src/services/audioGeneration');
 
 const { promptPhaseStub } = require('./helpers/audioPromptPhaseStub.js');
 
@@ -67,11 +66,10 @@ test('audio dispatcher', { skip }, async (t) => {
     }
 
     try {
-      const provider = { id: null, modality: 'audio' };
       const seen = [];
       const seeds = {};
       const baseDeps = {
-        resolveAudioProvider: async () => provider,
+        ready: () => true,
         // These jobs use tagged, made-up subject keys; the real catalogue
         // check (F2) has its own subtest below that leaves this default out.
         subjectExists: async () => true,
@@ -81,7 +79,7 @@ test('audio dispatcher', { skip }, async (t) => {
         // "writes" at once and no switch reaches a box, so these cases keep
         // testing what they were written for: the audio phase.
         ...promptPhaseStub,
-        generateForSlot: async (db, p, spec) => {
+        generateForSlot: async (db, spec) => {
           seen.push(`${spec.clipKind}:${spec.subjectKey}`);
           seeds[spec.subjectKey] = spec.seed;
           return { ok: true, clip: { id: null } };
@@ -110,7 +108,7 @@ test('audio dispatcher', { skip }, async (t) => {
         assert.strictEqual(seeds[`${tag}-m2`], 123);
       });
 
-      await t.test('three consecutive RETRYABLE, non-busy failures trip the breaker; nothing is lost', async () => {
+      await t.test('the service being away three times in a row trips the breaker; nothing is lost', async () => {
         d.__resetRun();
         seen.length = 0;
         await q.enqueue(pool, [1, 2, 3, 4].map((i) => (
@@ -118,15 +116,15 @@ test('audio dispatcher', { skip }, async (t) => {
         )), {});
         const failing = {
           ...baseDeps,
-          generateForSlot: async () => ({ ok: false, error: 'box asleep', retryable: true }), // no status -> not busy
+          generateForSlot: async () => ({ ok: false, error: 'box asleep', retryable: true, away: true, fault: true }),
         };
         d.startDrain(pool, { deps: failing });
         const s = await waitIdle();
         assert.equal(s.stopped_reason, 'breaker');
         assert.match(s.error, /box asleep/);
-        const rows = (await pool.query('SELECT state FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-f%`])).rows;
+        const rows = (await pool.query('SELECT state, attempts FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-f%`])).rows;
         assert.equal(rows.length, 4, 'no job deleted');
-        assert.ok(rows.every((r) => r.state === 'queued'), 'retryable failures went back to the queue with backoff');
+        assert.ok(rows.every((r) => r.state === 'queued' && r.attempts === 0), 'the service being away costs no attempt');
       });
 
       // Runs immediately after the breaker test and clears (then fully
@@ -162,7 +160,7 @@ test('audio dispatcher', { skip }, async (t) => {
       // count toward the breaker still passed that version of this test 4 of
       // 5 runs. Counting `generateForSlot` calls instead pins the assertion
       // to "all three jobs actually went through busy handling".
-      await t.test('three consecutive BUSY (409) responses do not trip the breaker; jobs are requeued without spending an attempt, and the drain pauses before claiming again', async () => {
+      await t.test('three consecutive BUSY answers do not trip the breaker; jobs are requeued without spending an attempt, and the drain pauses before claiming again', async () => {
         d.__resetRun();
         await q.enqueue(pool, [1, 2, 3].map((i) => (
           { subject_kind: 'biome', subject_key: `${tag}-busy${i}`, slot: 'ambience', clip_kind: 'ambience' }
@@ -174,7 +172,7 @@ test('audio dispatcher', { skip }, async (t) => {
           sleep: async (ms) => { sleeps.push(ms); },
           generateForSlot: async () => {
             calls += 1;
-            return { ok: false, error: 'switch pending', retryable: true, status: 409 };
+            return { ok: false, error: 'still busy', retryable: true, busy: true };
           },
         };
         d.startDrain(pool, { deps: busyDeps });
@@ -202,25 +200,8 @@ test('audio dispatcher', { skip }, async (t) => {
         await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-busy%`]);
       });
 
-      await t.test('three consecutive PROVIDER-FAULT (status 500) failures trip the breaker even though retryable is false', async () => {
-        d.__resetRun();
-        await q.enqueue(pool, [1, 2, 3, 4].map((i) => (
-          { subject_kind: 'biome', subject_key: `${tag}-fault5xx${i}`, slot: 'ambience', clip_kind: 'ambience' }
-        )), {});
-        const faulting = {
-          ...baseDeps,
-          generateForSlot: async () => ({ ok: false, error: 'internal server error', retryable: false, status: 500 }),
-        };
-        d.startDrain(pool, { deps: faulting });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'breaker', 'a 5xx other than 503 is a provider fault even when retryable is false');
-        assert.match(s.error, /internal server error/);
-        const rows = (await pool.query('SELECT state FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-fault5xx%`])).rows;
-        assert.equal(rows.length, 4, 'no job deleted');
-        await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-fault5xx%`]);
-      });
 
-      await t.test('three consecutive explicit providerFault failures trip the breaker', async () => {
+      await t.test('three consecutive faults trip the breaker and spend an attempt', async () => {
         d.__resetRun();
         await q.enqueue(pool, [1, 2, 3, 4].map((i) => (
           { subject_kind: 'biome', subject_key: `${tag}-faultflag${i}`, slot: 'ambience', clip_kind: 'ambience' }
@@ -228,14 +209,14 @@ test('audio dispatcher', { skip }, async (t) => {
         const faulting = {
           ...baseDeps,
           generateForSlot: async () => ({
-            ok: false, error: 'audio service did not answer with usable JSON', retryable: false, providerFault: true,
+            ok: false, error: 'a silent sound', retryable: true, fault: true,
           }),
         };
         d.startDrain(pool, { deps: faulting });
         const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'breaker', 'an explicit providerFault trips the breaker with no status and retryable false');
-        const rows = (await pool.query('SELECT state FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-faultflag%`])).rows;
-        assert.equal(rows.length, 4, 'no job deleted');
+        assert.equal(s.stopped_reason, 'breaker', 'faults on different jobs end the drain');
+        const rows = (await pool.query('SELECT state, attempts FROM audio_jobs WHERE subject_key LIKE $1 ORDER BY id', [`${tag}-faultflag%`])).rows;
+        assert.deepEqual(rows.map((r) => [r.state, r.attempts]), [['queued', 1], ['queued', 1], ['queued', 1], ['queued', 0]]);
         await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-faultflag%`]);
       });
 
@@ -352,7 +333,7 @@ test('audio dispatcher', { skip }, async (t) => {
         const gate = new Promise((resolve) => { release = resolve; });
         const stopDeps = {
           ...baseDeps,
-          generateForSlot: async (db, p, spec) => {
+          generateForSlot: async (db, spec) => {
             if (spec.subjectKey === `${tag}-stop1`) await gate;
             return { ok: true, clip: { id: null } };
           },
@@ -376,218 +357,66 @@ test('audio dispatcher', { skip }, async (t) => {
         await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-stop%`]);
       });
 
-      await t.test('no resolvable provider anywhere stops the drain without burning an attempt', async () => {
+      await t.test('forge-assets not set up stops the drain without burning an attempt', async () => {
         d.__resetRun();
-        await q.enqueue(pool, [
-          { subject_kind: 'world', subject_key: `${tag}-np1`, slot: 'music', clip_kind: 'music' },
-        ], {});
-        const noProvider = { ...baseDeps, resolveAudioProvider: async () => null };
-        d.startDrain(pool, { deps: noProvider });
+        await q.enqueue(pool, [{ subject_kind: 'world', subject_key: `${tag}-np1`, slot: 'music', clip_kind: 'music' }], {});
+        d.startDrain(pool, { deps: { ...baseDeps, ready: () => false } });
         const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'no_provider');
-        assert.match(s.error, /no audio provider/);
+        assert.equal(s.stopped_reason, 'not_configured');
+        assert.match(s.error, /not set up/);
         const row = (await pool.query('SELECT state, attempts FROM audio_jobs WHERE subject_key = $1', [`${tag}-np1`])).rows[0];
-        assert.deepEqual(row, { state: 'queued', attempts: 0 }, 'the job was never claimed, so it burned no attempt');
+        assert.deepEqual(row, { state: 'queued', attempts: 0 });
+        await pool.query('DELETE FROM audio_jobs WHERE subject_key = $1', [`${tag}-np1`]);
       });
 
-      // --- sfx packs (game audio slice 3, Task 4) --------------------------
-      //
-      // Creature subjects with tagged, made-up keys (subjectExists is faked):
-      // creature cues are fixed per slot (hurt->hit, death->death, nearby ->
-      // idle since SOMET-627). `sfxProvider`'s models_cache below deliberately
-      // omits 'cue:idle' (along with 'cue:slash'/'cue:spell'/etc.), so a
-      // `nearby` job is still refused upload-only here -- now via the
-      // provider-has-not-discovered-it path rather than the registry having
-      // no cue at all. The fake box is the ADAPTER-level generateSfxPack;
-      // everything between it and the job rows -- cue checks, entity text,
-      // mapping rows back, bookkeeping -- is real.
-      const sfxProvider = { id: null, modality: 'audio', models_cache: ['cue:hit', 'cue:death'] };
-      const fakeLib = { bindClip: async () => ({}), storeAndBindClip: async () => ({ clip: { id: null }, binding: { id: null } }) };
-      const okRow = (it) => ({
-        ok: true, cue: it.cue, entity: it.entity, clips: [{ buffer: Buffer.alloc(1), durationMs: 500 }], prompt: 'p', seed: 1, cached: false,
-      });
-      const sfxDeps = (generateSfxPack, extra = {}) => ({
-        ...baseDeps,
-        resolveAudioProvider: async () => sfxProvider,
-        generateSfxPackForJobs: (db, p, jobs, opts) => gen.generateSfxPackForJobs(db, p, jobs, {
-          ...opts, rap: { generateSfxPack }, lib: fakeLib,
-        }),
-        ...extra,
-      });
-      const sfxJob = (key, slot = 'hurt', engine = 'realistic') => ({
-        subject_kind: 'creature', subject_key: `${tag}-${key}`, slot, clip_kind: 'sfx', engine,
-      });
-      const rowsLike = async (like) => (await pool.query(
-        'SELECT subject_key, slot, state, attempts, last_error FROM audio_jobs WHERE subject_key LIKE $1 ORDER BY id', [like])).rows;
-
-      await t.test('sfx: drain order is music, ambience, sfx_realistic, sfx_retro -- one pack call per sfx group', async () => {
+      await t.test('Stop while a sound is being made puts the job back at once, attempt refunded', async () => {
         d.__resetRun();
-        // The no-provider subtest above leaves its job queued on purpose.
-        await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-np%`]);
-        const order = [];
-        await q.enqueue(pool, [
-          sfxJob('ord-retro', 'hurt', 'retro'),
-          sfxJob('ord-real', 'hurt', 'realistic'),
-          { subject_kind: 'biome', subject_key: `${tag}-ord-amb`, slot: 'ambience', clip_kind: 'ambience' },
-          { subject_kind: 'world', subject_key: `${tag}-ord-mus`, slot: 'music', clip_kind: 'music' },
-        ], {});
-        const deps = sfxDeps(async (p, body) => {
-          order.push(`pack:${[...new Set(body.items.map((i) => i.engine))].join('+')}`);
-          return { ok: true, items: body.items.map(okRow) };
-        }, {
-          generateForSlot: async (db, p, spec) => { order.push(spec.clipKind); return { ok: true, clip: { id: null } }; },
-        });
-        d.startDrain(pool, { deps });
-        const st = await waitIdle();
-        assert.deepEqual(order, ['music', 'ambience', 'pack:realistic', 'pack:retro']);
-        assert.equal(st.done, 4);
-        assert.equal(st.stopped_reason, 'empty');
-      });
-
-      await t.test('sfx: 14 queued realistic jobs go out as two pack calls (12 + 2); the retro job gets its own', async () => {
-        d.__resetRun();
-        const calls = [];
-        await q.enqueue(pool, [
-          ...Array.from({ length: 14 }, (_, i) => sfxJob(`p14-${String(i).padStart(2, '0')}`)),
-          sfxJob('p14-retro', 'death', 'retro'),
-        ], {});
+        await q.enqueue(pool, [{
+          subject_kind: 'creature', subject_key: `${tag}-wait1`, slot: 'hurt', clip_kind: 'sfx', prompt: 'p',
+        }], {});
         d.startDrain(pool, {
-          deps: sfxDeps(async (p, body) => { calls.push(body); return { ok: true, items: body.items.map(okRow) }; }),
+          deps: {
+            ...baseDeps,
+            generateForSlot: async (db, spec, { stopped }) => {
+              // eslint-disable-next-line no-await-in-loop
+              while (!stopped()) await new Promise((r) => { setTimeout(r, 5); });
+              return { ok: false, stopped: true, retryable: true, error: 'stopped while waiting' };
+            },
+          },
         });
-        const st = await waitIdle();
-        assert.deepEqual(calls.map((c) => c.items.length), [12, 2, 1]);
-        assert.deepEqual(calls.map((c) => [...new Set(c.items.map((i) => i.engine))]), [['realistic'], ['realistic'], ['retro']],
-          'each call carries one group only');
-        assert.ok(calls.every((c) => Number.isInteger(c.seed)), 'every pack sends an explicit integer seed');
-        assert.equal(st.done, 15);
-        const rows = await rowsLike(`${tag}-p14-%`);
-        assert.ok(rows.every((r) => r.state === 'done' && r.attempts === 1), JSON.stringify(rows));
-      });
-
-      await t.test('sfx: one failed item fails only its own job; the retry re-sends it alone', async () => {
-        d.__resetRun();
-        // A near-zero retry backoff so the retried item is claimable again
-        // within this subtest (fail() reads it per call).
-        const prevBase = process.env.AUDIO_JOB_RETRY_BASE_MS;
-        process.env.AUDIO_JOB_RETRY_BASE_MS = '1';
-        try {
-          await q.enqueue(pool, [sfxJob('item-a'), sfxJob('item-b'), sfxJob('item-c')], {});
-          const calls = [];
-          d.startDrain(pool, {
-            deps: sfxDeps(async (p, body) => {
-              calls.push(body.items.map((it) => it.entity.slice(-6)));
-              return {
-                ok: true,
-                items: body.items.map((it) => (calls.length === 1 && it.entity === `${tag}-item-b`.toLowerCase()
-                  ? { ok: false, cue: it.cue, entity: it.entity, error: 'cuda oom', providerFault: true }
-                  : okRow(it))),
-              };
-            }),
-          });
-          const st = await waitIdle();
-          assert.deepEqual(calls, [['item-a', 'item-b', 'item-c'], ['item-b']], 'only the failed item is sent again');
-          assert.equal(st.done, 3);
-          assert.equal(st.retried, 1);
-          assert.equal(st.stopped_reason, 'empty');
-          const rows = await rowsLike(`${tag}-item-%`);
-          assert.deepEqual(rows.map((r) => [r.subject_key.slice(-6), r.state, r.attempts]), [
-            ['item-a', 'done', 1], ['item-b', 'done', 2], ['item-c', 'done', 1],
-          ]);
-        } finally {
-          if (prevBase === undefined) delete process.env.AUDIO_JOB_RETRY_BASE_MS; else process.env.AUDIO_JOB_RETRY_BASE_MS = prevBase;
-          await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-item-%`]);
-        }
-      });
-
-      await t.test('sfx: a busy pack (409) refunds every job in it, pauses, and never trips the breaker', async () => {
-        d.__resetRun();
-        await q.enqueue(pool, [sfxJob('busy-a'), sfxJob('busy-b'), sfxJob('busy-c')], {});
-        let calls = 0;
-        const sleeps = [];
-        d.startDrain(pool, {
-          deps: sfxDeps(async () => {
-            calls += 1;
-            return { ok: false, status: 409, retryable: true, error: 'switch pending' };
-          }, { sleep: async (ms) => { sleeps.push(ms); } }),
-        });
-        const t0 = Date.now();
-        while (calls < 1 || sleeps.length < 1) {
-          if (Date.now() - t0 > 5000) throw new Error('no busy pack seen');
-          // eslint-disable-next-line no-await-in-loop
-          await new Promise((r) => setTimeout(r, 5));
-        }
+        await waitForCurrent(`${tag}-wait1`);
         d.stopDrain();
-        const st = await waitIdle();
-        assert.equal(st.stopped_reason, 'stopped');
-        assert.equal(st.retried, 3, 'all three jobs of the pack were requeued');
-        assert.equal(st.failed, 0);
-        const rows = await rowsLike(`${tag}-busy-%`);
-        assert.ok(rows.every((r) => r.state === 'queued' && r.attempts === 0), JSON.stringify(rows));
-        await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-busy-%`]);
+        const s = await waitIdle();
+        assert.equal(s.stopped_reason, 'stopped');
+        assert.deepEqual([s.failed, s.retried], [0, 0]);
+        const row = (await pool.query('SELECT state, attempts, not_before FROM audio_jobs WHERE subject_key = $1', [`${tag}-wait1`])).rows[0];
+        assert.deepEqual(row, { state: 'queued', attempts: 0, not_before: null });
+        await pool.query('DELETE FROM audio_jobs WHERE subject_key = $1', [`${tag}-wait1`]);
       });
 
-      await t.test('sfx: an upload-only job never reaches the box and fails without counting', async () => {
+      await t.test('order is music, ambience, sfx, one job at a time, each with its own id, slot and variants', async () => {
         d.__resetRun();
-        const sentItems = [];
-        await q.enqueue(pool, [sfxJob('up-near', 'nearby'), sfxJob('up-hurt', 'hurt')], {});
-        d.startDrain(pool, {
-          deps: sfxDeps(async (p, body) => { sentItems.push(...body.items); return { ok: true, items: body.items.map(okRow) }; }),
+        const got = [];
+        const job = (key, kind, slot, clip, extra) => ({
+          subject_kind: kind, subject_key: `${tag}-${key}`, slot, clip_kind: clip, prompt: 'p', ...extra,
         });
-        const st = await waitIdle();
-        assert.deepEqual(sentItems.map((i) => [i.cue, i.entity]), [['hit', `${tag}-up-hurt`.toLowerCase()]]);
-        assert.equal(st.stopped_reason, 'empty');
-        const rows = await rowsLike(`${tag}-up-%`);
-        assert.equal(rows[0].state, 'failed');
-        assert.match(rows[0].last_error, /upload only/);
-        assert.equal(rows[1].state, 'done');
-      });
-
-      await t.test('sfx: an unknown-cue refusal fails only that cue\'s jobs; the rest are re-sent without it, attempt refunded', async () => {
-        d.__resetRun();
-        const calls = [];
-        await q.enqueue(pool, [sfxJob('uc-a', 'hurt'), sfxJob('uc-b', 'death'), sfxJob('uc-c', 'hurt')], {});
+        const { queued } = await q.enqueue(pool, [
+          job('ord-s1', 'creature', 'hurt', 'sfx', { variants: 5 }), job('ord-s2', 'creature', 'death', 'sfx'),
+          job('ord-a', 'biome', 'ambience', 'ambience'), job('ord-m', 'world', 'music', 'music'),
+        ], {});
+        const idOf = Object.fromEntries(queued.map((r) => [r.subject_key, r.id]));
         d.startDrain(pool, {
-          deps: sfxDeps(async (p, body) => {
-            calls.push(body.items.map((i) => i.cue));
-            if (body.items.some((i) => i.cue === 'death')) {
-              return {
-                ok: false, status: 422, retryable: false, providerFault: false, unknownCue: 'death',
-                error: "audio service answered 422 for POST /api/audio/sfx-pack: unknown cue 'death'; see GET /api/audio/styles?kind=sfx",
-              };
-            }
-            return { ok: true, items: body.items.map(okRow) };
-          }),
+          deps: {
+            ...baseDeps,
+            generateForSlot: async (db, spec) => { got.push(spec); return { ok: true, clip: { id: null } }; },
+          },
         });
-        const st = await waitIdle();
-        assert.deepEqual(calls, [['hit', 'death', 'hit'], ['hit', 'hit']]);
-        assert.equal(st.stopped_reason, 'empty');
-        const rows = await rowsLike(`${tag}-uc-%`);
-        assert.deepEqual(rows.map((r) => [r.subject_key.slice(-4), r.state, r.attempts]), [
-          ['uc-a', 'done', 1], ['uc-b', 'failed', 1], ['uc-c', 'done', 1],
-        ], 'bystanders were released with their attempt refunded, then done on the next pack');
-        assert.match(rows[1].last_error, /unknown cue 'death'/);
-      });
-
-      await t.test('sfx: a faulting pack counts ONCE toward the breaker, however many jobs it held', async () => {
-        d.__resetRun();
-        const prev = process.env.AUDIO_SFX_PACK_SIZE;
-        process.env.AUDIO_SFX_PACK_SIZE = '2';
-        try {
-          await q.enqueue(pool, Array.from({ length: 8 }, (_, i) => sfxJob(`brk-${i}`)), {});
-          let calls = 0;
-          d.startDrain(pool, {
-            deps: sfxDeps(async () => { calls += 1; return { ok: false, status: 500, retryable: false, error: 'internal' }; }),
-          });
-          const st = await waitIdle();
-          assert.equal(st.stopped_reason, 'breaker');
-          assert.equal(calls, 3, 'three packs (six jobs), not three jobs, trip it');
-          assert.equal(st.failed, 6);
-          const rows = await rowsLike(`${tag}-brk-%`);
-          assert.equal(rows.filter((r) => r.state === 'queued').length, 2, 'the fourth pack was never sent');
-        } finally {
-          if (prev === undefined) delete process.env.AUDIO_SFX_PACK_SIZE; else process.env.AUDIO_SFX_PACK_SIZE = prev;
-          await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-brk-%`]);
-        }
+        const s = await waitIdle();
+        assert.equal(s.done, 4, s.error);
+        assert.deepEqual(got.map((g) => [g.subjectKey.slice(tag.length + 1), g.slot, g.variants]), [
+          ['ord-m', 'music', null], ['ord-a', 'ambience', null], ['ord-s1', 'hurt', 5], ['ord-s2', 'death', null],
+        ]);
+        assert.ok(got.every((g) => g.ref === idOf[g.subjectKey]), 'the job id is what a restart resumes by');
       });
     } finally {
       for (const r of foreignRows) {

@@ -6,20 +6,17 @@
 import { slotEntriesFor } from './audioSelection.js';
 
 // Claims order, mirrored from backend/src/services/audioJobQueue.js's
-// DRAIN_ORDER: music, then ambience, then the two SFX packs (realistic
-// before retro), so the box switches model as rarely as possible. Kept here
-// as a plain literal (not imported -- the frontend bundle cannot reach into
-// backend/src) because it only decides which group batchProgress reports as
+// DRAIN_ORDER. Kept here as a plain literal (the frontend bundle cannot reach
+// into backend/src); it only decides which group batchProgress reports as
 // "currently draining", never claim order itself.
-const DRAIN_GROUPS = ['music', 'ambience', 'sfx_realistic', 'sfx_retro'];
+const DRAIN_GROUPS = ['music', 'ambience', 'sfx'];
 
 // Same order, paired with a display label -- AudioBatchPanel renders its
 // per-group pills from this rather than hardcoding the pair a second time.
 export const DRAIN_GROUPS_LABEL = [
   ['music', 'Music'],
   ['ambience', 'Ambience'],
-  ['sfx_realistic', 'SFX (realistic)'],
-  ['sfx_retro', 'SFX (retro)'],
+  ['sfx', 'Sound effects'],
 ];
 
 // A (kind, key, slot) id in the same "kind/key/slot" shape audioSelection.js's
@@ -29,22 +26,15 @@ function subjectSlotId(kind, key, slot) {
 }
 
 // Every (kind, key, slot) that is upload-only -- an sfx slot whose cue is
-// `null` in the registry's per-subject cue map (spec §4: "three slots have
-// no cue on the box today"). Built once from GET /admin/subjects' `cues`
-// field so the slot table (audioSelection.audioSlotRows) can mark them
-// without a second request. A kind with no `cues` at all (world, biome -- music/ambience have
-// no cue concept) simply contributes nothing.
-//
-// Also upload-only: a slot whose cue is in the group's `unofferedCues` --
-// mapped in the registry, but the active provider does not offer it, so a
-// job for it can only fail (it is refused at enqueue too).
+// `null` in the registry's per-subject cue map, so there is no action to make
+// a sound for. Built once from GET /admin/subjects' `cues` field. A kind with
+// no `cues` at all (world, biome) simply contributes nothing.
 export function uploadOnlySlotIds(subjectsResponse) {
   const out = new Set();
   for (const group of subjectsResponse || []) {
-    const unoffered = new Set(group.unofferedCues || []);
     for (const [key, bySlot] of Object.entries(group.cues || {})) {
       for (const [slot, cue] of Object.entries(bySlot || {})) {
-        if (cue === null || unoffered.has(cue)) out.add(subjectSlotId(group.kind, key, slot));
+        if (cue === null) out.add(subjectSlotId(group.kind, key, slot));
       }
     }
   }
@@ -115,7 +105,7 @@ export function batchProgress({ run, stats } = {}) {
     // into this phase name.
     phase = 'queued';
   } else if (total > 0) {
-    phase = (run && ['stopped', 'breaker', 'busy'].includes(run.stopped_reason)) ? 'stopped' : 'finished';
+    phase = (run && ['stopped', 'breaker'].includes(run.stopped_reason)) ? 'stopped' : 'finished';
   }
 
   return {
@@ -185,7 +175,7 @@ export function queuedToDiscard({ run, stats } = {}) {
 
 // The warning under the batch controls for how the last drain ended. 'empty'
 // (ran out of work) and 'stopped' (the admin pressed Stop) need none; every
-// other reason -- 'breaker', 'no_provider', 'error' (a DB fault that ended
+// other reason -- 'breaker', 'not_configured', 'error' (a DB fault that ended
 // the drain) -- is shown WITH run.error, since that is the only place the
 // admin can see why the batch stopped short.
 export function runStopWarning(run) {
@@ -193,17 +183,13 @@ export function runStopWarning(run) {
   if (!reason || reason === 'empty' || reason === 'stopped') return null;
   const detail = run.error || 'no detail';
   if (reason === 'breaker') {
-    return `Stopped after repeated provider failures (${detail}) — fix the provider, then press Start to resume.`;
-  }
-  // SOMET-685. The box is up; another process kept its GPU card.
-  if (reason === 'busy') {
-    return `Stopped: the GPU box stayed busy (${detail}) — press Start to resume once it is free.`;
+    return `Stopped after repeated Forge Assets failures (${detail}) — fix the cause, then press Start to resume.`;
   }
   return `Batch stopped (${reason}): ${detail} — fix the cause, then press Start to resume.`;
 }
 
 // A slot card's job line (SOMET-592). A job left 'queued' when the drain
-// ended -- a breaker trip, no provider, a fault, Stop, or a drain that never
+// ended -- a breaker trip, no setup, a fault, Stop, or a drain that never
 // started -- will not move until someone presses Start, so "queued" alone
 // reads as "about to run" when it is not. The line says the drain stopped,
 // and why when the run recorded a reason.
@@ -214,9 +200,9 @@ export function slotJobText(job, run) {
   const reason = run && run.stopped_reason;
   const detail = (run && run.error) || 'no detail';
   if (reason === 'breaker') {
-    return `Job: queued — the drain stopped after repeated provider failures (${detail}); press Start on the Audio page once the provider is fixed.`;
+    return `Job: queued — the drain stopped after repeated Forge Assets failures (${detail}); press Start on the Audio page once that is fixed.`;
   }
-  if (reason === 'no_provider' || reason === 'error') {
+  if (reason === 'not_configured' || reason === 'error') {
     return `Job: queued — the drain stopped (${reason}): ${detail}; press Start on the Audio page once that is fixed.`;
   }
   return 'Job: queued — no drain is running; press Start on the Audio page to run it.';
@@ -308,9 +294,8 @@ export function drainActivity({ run, stats } = {}, now = Date.now()) {
   const c = run.current;
   if (c) {
     const verb = c.task === 'prompt' ? 'writing prompt for' : 'generating';
-    const pack = c.pack_size > 1 ? ` (+${c.pack_size - 1} more in this pack)` : '';
     const age = ageText(c.started_at, now);
-    current = `${verb} ${c.subject_kind}/${c.subject_key} · ${c.slot}${pack}${age ? ` — ${age}` : ''}`;
+    current = `${verb} ${c.subject_kind}/${c.subject_key} · ${c.slot}${age ? ` — ${age}` : ''}`;
   }
 
   const lastAge = ageText(run.last_progress_at, now);

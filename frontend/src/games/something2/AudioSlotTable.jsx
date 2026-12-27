@@ -112,12 +112,13 @@ const Samples = styled.p`
   font-size: 0.75rem; color: var(--s2-text-muted); margin: 0 0 0.4rem; word-break: break-all;
 `;
 
-const SFX_ENGINES = [['realistic', 'Realistic'], ['retro', 'Retro']];
 // Same tooltip as AudioSlotCard's Suggest/Generate and AudioBatchPanel's
 // Start, so a disabled generation control reads the same everywhere.
-const NO_PROVIDER_TITLE = 'No audio provider — add one under AI Providers';
-const UPLOAD_ONLY_TITLE = 'Upload only — the provider has no cue for this slot';
+const NOT_READY_TITLE = 'Forge Assets is not set up on this server';
+const UPLOAD_ONLY_TITLE = 'Upload only — this slot has no action to make a sound for';
 const ERROR_PREVIEW = 80;
+
+const styleKindOf = (styles, style) => ['music', 'ambience'].find((k) => (styles?.[k] || []).includes(style));
 
 function JobCell({ job }) {
   if (!job) return <td />;
@@ -136,7 +137,7 @@ function JobCell({ job }) {
 }
 
 function AudioSlotTable({
-  subjects, misses, slotJobs, canGenerate, styleNames,
+  subjects, misses, slotJobs, canGenerate, styles,
 }) {
   const enqueue = useEnqueueAudioJobs();
   const retry = useRetryAudioFailures();
@@ -182,7 +183,6 @@ function AudioSlotTable({
   const [selected, setSelected] = useState(() => new Set());
   const [subject, setSubject] = useState(null);
   const [style, setStyle] = useState('');
-  const [engine, setEngine] = useState('realistic');
   // The Variants box keeps exactly what was typed. An invalid text is never
   // swapped for a valid one (a blur that did so ran before Queue's click and
   // queued 0 as 4, rework 3): it shows an error and disables Queue instead.
@@ -243,7 +243,7 @@ function AudioSlotTable({
   const onQueue = async () => {
     if (variantsNow.value === null) return;
     const { items, skipped } = queueItems(selected, rowsById, {
-      style, engine, forcePrompt, variants: variantsNow.value,
+      style, styleKind: styleKindOf(styles, style), forcePrompt, variants: variantsNow.value,
     });
     setFailure(null);
     if (items.length === 0) {
@@ -317,13 +317,11 @@ function AudioSlotTable({
           Style (music/ambience)
           <select value={style} onChange={(e) => setStyle(e.target.value)}>
             <option value="">Suggest per subject</option>
-            {(styleNames || []).map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-        </Field>
-        <Field>
-          Engine (sfx)
-          <select value={engine} onChange={(e) => setEngine(e.target.value)}>
-            {SFX_ENGINES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {['music', 'ambience'].map((k) => (
+              <optgroup key={k} label={k === 'music' ? 'Music' : 'Ambience'}>
+                {((styles && styles[k]) || []).map((n) => <option key={n} value={n}>{n}</option>)}
+              </optgroup>
+            ))}
           </select>
         </Field>
         <VariantsField title="How many takes each queued sfx slot generates">
@@ -349,7 +347,7 @@ function AudioSlotTable({
           type="button"
           onClick={onQueue}
           disabled={selected.size === 0 || enqueue.isPending || !canGenerate || variantsNow.value === null}
-          title={canGenerate ? undefined : NO_PROVIDER_TITLE}
+          title={canGenerate ? undefined : NOT_READY_TITLE}
         >
           {enqueue.isPending ? 'Queuing…' : `Queue ${selected.size} selected`}
         </Button>
@@ -378,14 +376,13 @@ function AudioSlotTable({
           {causes.map((g) => (
             <FailGroup key={g.cause}>
               <h4>{g.count} failed</h4>
-              {/* The provider's own words, not only the normalized cause. */}
+              {/* The service's own words, not only the normalized cause. */}
               {g.variants
                 ? g.variants.map((v) => <code key={v.text}>{v.count} × {String(v.text).slice(0, 400)}</code>)
                 : <code>{String(g.text || g.cause).slice(0, 400)}</code>}
               {g.cause.startsWith('upload only:') && (
                 <Hint>
-                  The box does not offer this sound type, so a retry fails again until the box adds it and the
-                  provider is refreshed under AI Providers. Upload a sound for these slots instead.
+                  There is nothing to make a sound from here, so a retry fails again. Upload a sound instead.
                 </Hint>
               )}
               <Samples>

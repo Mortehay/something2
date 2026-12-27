@@ -10,7 +10,7 @@ const subjects = [
 ];
 
 // A creature kind carrying sfx slots, two of which (nearby/attack) have no
-// cue on the box today (spec §4) -- exercises the upload-only skip path.
+// cue here -- exercises the upload-only skip path.
 const subjectsWithSfx = [
   ...subjects,
   {
@@ -30,12 +30,6 @@ describe('audioBatch', () => {
     expect(ids.has('creature/Slime/death')).toBe(false);
     expect(uploadOnlySlotIds(subjects).size).toBe(0);
     expect(uploadOnlySlotIds(undefined).size).toBe(0);
-  });
-  it('uploadOnlySlotIds also marks slots whose cue the provider does not offer', () => {
-    const withUnoffered = subjectsWithSfx.map((g) => (g.kind === 'creature' ? { ...g, unofferedCues: ['death'] } : g));
-    const ids = uploadOnlySlotIds(withUnoffered);
-    expect(ids.has('creature/Slime/death')).toBe(true);
-    expect(ids.has('creature/Slime/hurt')).toBe(false);
   });
   it('reports progress and the group being drained', () => {
     const stats = { groups: { music: { queued: 0, running: 1, done: 2, failed: 0 }, ambience: { queued: 3, running: 0, done: 0, failed: 1 } }, backoff: 0 };
@@ -119,25 +113,12 @@ describe('batch panel predicates', () => {
     expect(runStopWarning({ running: false, stopped_reason: 'empty', error: 'old retry' })).toBe(null);
     expect(runStopWarning({ running: false, stopped_reason: 'stopped', error: 'x' })).toBe(null);
     expect(runStopWarning({ running: false, stopped_reason: 'breaker', error: 'box down' }))
-      .toMatch(/repeated provider failures \(box down\)/);
+      .toMatch(/repeated Forge Assets failures \(box down\)/);
     expect(runStopWarning({ running: false, stopped_reason: 'error', error: 'connection terminated' }))
       .toMatch(/connection terminated/);
-    expect(runStopWarning({ running: false, stopped_reason: 'no_provider', error: 'no audio provider is active' }))
-      .toMatch(/no audio provider is active/);
+    expect(runStopWarning({ running: false, stopped_reason: 'not_configured', error: 'Forge Assets is not set up' }))
+      .toMatch(/Forge Assets is not set up/);
     expect(runStopWarning({ running: false, stopped_reason: 'error' })).toMatch(/no detail/);
-    // SOMET-685: the box is up, its card was held.
-    expect(runStopWarning({ running: false, stopped_reason: 'busy', error: 'held by another process' }))
-      .toMatch(/stayed busy \(held by another process\)/);
-  });
-
-  it('a drain that ended busy leaves its work queued and says why', () => {
-    const run = { running: false, stopped_reason: 'busy', error: 'card held', done: 0, failed: 0 };
-    const stats = { groups: { music: { queued: 1, running: 0, done: 0, failed: 0 } }, backoff: 0 };
-    expect(batchProgress({ run, stats }).phase).toBe('queued');
-    expect(runStopWarning(run)).toMatch(/stayed busy/);
-    // Nothing left outstanding: a busy stop still reads as stopped, not finished.
-    const drained = { groups: { music: { queued: 0, running: 0, done: 1, failed: 0 } }, backoff: 0 };
-    expect(batchProgress({ run, stats: drained }).phase).toBe('stopped');
   });
 
   it('groupRunningText calls running rows "interrupted" when no drain is running', () => {
@@ -171,7 +152,7 @@ describe('doneRose', () => {
   const stats = (music, sfx) => ({
     groups: {
       music: { queued: 0, running: 0, done: music, failed: 0 },
-      sfx_realistic: { queued: 0, running: 0, done: sfx, failed: 1 },
+      sfx: { queued: 0, running: 0, done: sfx, failed: 1 },
     },
     backoff: 0,
   });

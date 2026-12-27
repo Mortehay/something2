@@ -26,29 +26,28 @@ beforeEach(() => {
 });
 
 describe('single Generate', () => {
-  it('posts one music item to /admin/jobs with start:true, carrying style, prompt and the suggested slots', async () => {
-    const proposal = { style: 'village', slots: { tempo: 'slow' } };
+  it('posts one music item to /admin/jobs with start:true, carrying style and prompt', async () => {
     await enqueueSlotJob(generateItem({
-      subject: world, slot: 'music', style: 'village', prompt: 'a lute', proposal,
+      subject: world, slot: 'music', style: 'village', prompt: 'a lute',
     }));
     expect(apiFetch).toHaveBeenCalledTimes(1);
     expect(apiFetch.mock.calls[0][0]).toMatch(/\/api\/audio\/admin\/jobs$/);
     expect(apiFetch.mock.calls[0][1].method).toBe('POST');
     expect(sentBody()).toEqual({
       items: [{
-        subject_kind: 'world', subject_key: 'Vale', slot: 'music', style: 'village', prompt: 'a lute', slots: { tempo: 'slow' },
+        subject_kind: 'world', subject_key: 'Vale', slot: 'music', style: 'village', prompt: 'a lute',
       }],
       start: true,
       scoped: true,
     });
   });
 
-  it('carries the sfx engine, variants and an integer seed', async () => {
+  it('carries sfx variants and an integer seed', async () => {
     await enqueueSlotJob(generateItem({
-      subject: slime, slot: 'hurt', engine: 'retro', variants: 5, seed: 1234,
+      subject: slime, slot: 'hurt', variants: 5, seed: 1234,
     }));
     expect(sentBody().items).toEqual([{
-      subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', engine: 'retro', variants: 5, seed: 1234,
+      subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', variants: 5, seed: 1234,
     }]);
   });
 
@@ -98,11 +97,11 @@ describe('what the card says after an enqueue', () => {
       .toEqual({ ok: false, message: 'Write with model not queued: this slot already has a queued or running job' });
   });
 
-  it('queued is ok, and says so when no provider will start it', () => {
+  it('queued is ok, and says so when Forge Assets is not set up', () => {
     expect(singleEnqueueMessage({ queued: [{ id: '9' }], started: true }, 'Generate'))
       .toEqual({ ok: true, message: 'Generate queued' });
-    expect(singleEnqueueMessage({ queued: [{ id: '9' }], started: false, reason: 'no_provider' }, 'Generate'))
-      .toEqual({ ok: true, message: 'Generate queued — no audio provider, press Start once one is active' });
+    expect(singleEnqueueMessage({ queued: [{ id: '9' }], started: false, reason: 'not_configured' }, 'Generate'))
+      .toEqual({ ok: true, message: 'Generate queued — Forge Assets is not set up, press Start once it is' });
   });
 
   // SOMET-592 defect 2: a scoped click can be queued but not started because

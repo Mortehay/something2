@@ -210,11 +210,11 @@ describe('queueItems', () => {
   const index = new Map(rows.map((r) => [r.id, r]));
   const selected = new Set(['world/Ash/music', 'creature/Slime/hurt', 'creature/Slime/nearby', 'world/Gone/music']);
 
-  it('builds exactly the selected slots, with engine on sfx and style on music/ambience', () => {
-    const { items, skipped } = queueItems(selected, index, { style: 'village', engine: 'retro' });
+  it('builds exactly the selected slots, with style on music/ambience only', () => {
+    const { items, skipped } = queueItems(selected, index, { style: 'village' });
     expect(items).toEqual([
       {
-        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', engine: 'retro',
+        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt',
       },
       {
         subject_kind: 'world', subject_key: 'Ash', slot: 'music', style: 'village',
@@ -224,12 +224,18 @@ describe('queueItems', () => {
     expect(skipped).toBe(2);
   });
 
+  it('sends a style only to the kind of clip it belongs to', () => {
+    const both = new Set(['world/Ash/music', 'world/Ash/ambience']);
+    const { items } = queueItems(both, index, { style: 'cave', styleKind: 'ambience' });
+    expect(items.map((it) => [it.slot, it.style])).toEqual([['ambience', 'cave'], ['music', undefined]]);
+  });
+
   // Plan 2026-10-03: the queue bar's "Force regenerate prompt" checkbox.
   it('puts force_prompt: true on every item when Force is ticked, music and sfx alike', () => {
     const { items } = queueItems(new Set(['world/Ash/music', 'creature/Slime/hurt']), index, { forcePrompt: true });
     expect(items).toEqual([
       {
-        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', engine: 'realistic', force_prompt: true,
+        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', force_prompt: true,
       },
       { subject_kind: 'world', subject_key: 'Ash', slot: 'music', force_prompt: true },
     ]);
@@ -240,11 +246,11 @@ describe('queueItems', () => {
     expect(items).toEqual([{ subject_kind: 'world', subject_key: 'Ash', slot: 'music' }]);
   });
 
-  it('leaves style off when none is chosen, and defaults engine to realistic', () => {
+  it('leaves style off when none is chosen', () => {
     const { items } = queueItems(new Set(['world/Ash/music', 'creature/Slime/hurt']), index, {});
     expect(items).toEqual([
       {
-        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', engine: 'realistic',
+        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt',
       },
       { subject_kind: 'world', subject_key: 'Ash', slot: 'music' },
     ]);
@@ -257,7 +263,7 @@ describe('queueItems', () => {
     const { items } = queueItems(new Set(['world/Ash/music', 'creature/Slime/hurt']), index, { variants: 5 });
     expect(items).toEqual([
       {
-        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', engine: 'realistic', variants: 5,
+        subject_kind: 'creature', subject_key: 'Slime', slot: 'hurt', variants: 5,
       },
       { subject_kind: 'world', subject_key: 'Ash', slot: 'music' },
     ]);
@@ -270,7 +276,7 @@ describe('queueItems', () => {
     }
   });
 
-  it('defaults the bar to the server\'s own pack size', () => {
+  it('defaults the bar to the server\'s own number of variants', () => {
     const gen = readFileSync(fileURLToPath(new URL('../../../../../backend/src/services/audioGeneration.js', import.meta.url)), 'utf8');
     const m = /const DEFAULT_SFX_VARIANTS = (\d+);/.exec(gen);
     expect(m).not.toBeNull();

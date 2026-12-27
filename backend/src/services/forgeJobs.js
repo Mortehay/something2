@@ -27,6 +27,11 @@ function assetName(label, id) {
   return `${NAME_PREFIX}${slug.slice(0, room).replace(/-+$/, '')}-${id}`;
 }
 
+// jsonb does not keep key order, so requests are compared key by key.
+function sameRequest(row, args) {
+  return Object.keys(args).every((k) => row.request[k] === args[k]);
+}
+
 function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, pollMs = POLL_MS, log = console }) {
   let timer = null;
   let refreshing = null;
@@ -159,6 +164,33 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
     return get(id);
   }
 
+  // Picks up this ref's job from before a restart when it asks for the same thing.
+  // reuseDone: whether a finished job may answer for this request too.
+  async function startOrResume(spec, { reuseDone = () => true } = {}) {
+    const last = await latest(spec.purpose, spec.ref);
+    if (last) {
+      const same = last.tool === spec.tool && sameRequest(last, spec.args) && last.concept === await chosenConcept();
+      const open = !TERMINAL.includes(last.state);
+      if (same && (open || (last.state === 'done' && reuseDone(last)))) return last;
+      if (open) await cancel(last.id);
+    }
+    return submit(spec);
+  }
+
+  // Waits until the job is done. Throws with the reason when it is not going to be.
+  async function wait(row, { everyMs, waitMs, stopped = () => false }) {
+    const until = Date.now() + waitMs;
+    let now = row;
+    while (!TERMINAL.includes(now.state)) {
+      if (stopped()) throw new ForgeJobError('stopped', 'Stopped while waiting; the job is picked up again on the next start.');
+      if (Date.now() >= until) throw new ForgeJobError('still_busy', 'Forge Assets is still busy with this; it is picked up again on the next try.');
+      await new Promise((r) => { setTimeout(r, everyMs); }); // eslint-disable-line no-await-in-loop
+      now = await refresh(now.id); // eslint-disable-line no-await-in-loop
+    }
+    if (now.state !== 'done') throw new ForgeJobError('job_failed', now.error || `Forge Assets: the job was ${now.state}.`);
+    return now;
+  }
+
   function start() {
     if (timer || !client.configured) return;
     timer = setInterval(() => {
@@ -172,7 +204,7 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
     timer = null;
   }
 
-  return { submit, refreshOpen, refresh, get, list, latest, setResult, concept: chosenConcept, cancel, start, stop };
+  return { submit, startOrResume, wait, refreshOpen, refresh, get, list, latest, setResult, concept: chosenConcept, cancel, start, stop };
 }
 
 module.exports = { createForgeJobs, ForgeJobError, assetName, TERMINAL };

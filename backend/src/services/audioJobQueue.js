@@ -2,26 +2,18 @@
 //
 // The audio generation queue (spec §2 "Dispatcher"). Modelled on
 // artJobQueue.js; the differences are deliberate:
-//   * claimed in DRAIN_ORDER groups (music, ambience, then sfx split by
-//     engine) so the GPU box switches model at most once per group; music
-//     and ambience are claimed one job at a time, sfx in batches of up to n
-//     (claimBatch) because the dispatcher sends them as one sfx-pack call;
+//   * claimed one at a time in DRAIN_ORDER groups (music, ambience, sfx), so
+//     forge-assets changes model as rarely as possible;
 //   * requeueOrphans runs at every drain start: a nodemon restart (ANY backend
 //     edit) kills a running drain mid-job, and art's manual "requeue stale"
 //     button is exactly the step people forget.
 //   * PHASES (plan 2026-10-03): a queued job is either waiting for its
 //     prompt (needs_prompt -- the PROMPT phase, the box's text model) or
 //     ready for audio (the AUDIO phase). The claims and nextClaimableAt take
-//     the phase, so the drain can run every prompt first and only then switch
-//     the box to an audio model, instead of the two models evicting each
-//     other job by job.
-const DRAIN_ORDER = ['music', 'ambience', 'sfx_realistic', 'sfx_retro'];
-// Groups whose jobs are claimed together and sent as ONE box request.
-const PACKED_GROUPS = ['sfx_realistic', 'sfx_retro'];
-const SFX_ENGINES = ['realistic', 'retro'];
+//     the phase, so the drain writes every prompt first and only then makes
+//     sounds.
+const DRAIN_ORDER = ['music', 'ambience', 'sfx'];
 const MAX_ATTEMPTS = Number(process.env.AUDIO_JOB_MAX_ATTEMPTS) || 3;
-// What a pack asks the box for per item (audioGeneration owns the number).
-const { DEFAULT_SFX_VARIANTS } = require('./audioGeneration');
 // Validated like audioDispatcher's envInt (finite and > 0, else the
 // default): a stray negative or zero value here doesn't just miscompute a
 // backoff, it would make backoffMs(1) negative or zero, and the dispatcher's
@@ -31,23 +23,6 @@ const RETRY_BASE_MS = () => {
   const v = Number(process.env.AUDIO_JOB_RETRY_BASE_MS);
   return Number.isFinite(v) && v > 0 ? v : 30000;
 };
-
-// The box keeps one model loaded per engine, so realistic and retro sfx are
-// separate groups. An absent engine means realistic (spec §4 "The engine
-// defaults to realistic, and a batch can choose retro").
-function drainGroupFor(clipKind, engine = 'realistic') {
-  if (clipKind === 'music' || clipKind === 'ambience') return clipKind;
-  if (clipKind === 'sfx') return engine === 'retro' ? 'sfx_retro' : 'sfx_realistic';
-  throw new Error(`no drain group for ${clipKind}`);
-}
-
-// The engine stored on an sfx row (null for music/ambience). Stored rather
-// than re-derived from drain_group so the dispatcher sends exactly what was
-// queued.
-function engineFor(clipKind, engine) {
-  if (clipKind !== 'sfx') return null;
-  return SFX_ENGINES.includes(engine) ? engine : 'realistic';
-}
 
 function backoffMs(attempts) {
   const jitter = 0.75 + Math.random() * 0.5;
@@ -76,19 +51,17 @@ function phaseFilter(phase, alias = '') {
 // stored '' means "cleared", i.e. no prompt (generateForSlot reads it the
 // same way). A prompt_only item that needs no prompt has nothing to do and
 // is stored 'done' rather than queued: no phase would ever claim it.
-async function enqueue(db, items, { batchId = null, providerId = null } = {}) {
+async function enqueue(db, items, { batchId = null } = {}) {
   const batch = batchId || (await db.query('SELECT gen_random_uuid() AS id')).rows[0].id;
   const cols = {
-    kind: [], key: [], slot: [], clip: [], group: [], style: [], prompt: [], slots: [], seed: [], engine: [],
+    kind: [], key: [], slot: [], clip: [], style: [], prompt: [], seed: [],
     force: [], promptOnly: [], variants: [], hint: [],
   };
   for (const it of items) {
     cols.kind.push(it.subject_kind); cols.key.push(it.subject_key); cols.slot.push(it.slot);
-    const engine = engineFor(it.clip_kind, it.engine);
-    cols.clip.push(it.clip_kind); cols.group.push(drainGroupFor(it.clip_kind, engine || undefined));
-    cols.engine.push(engine);
+    if (!DRAIN_ORDER.includes(it.clip_kind)) throw new Error(`no drain group for ${it.clip_kind}`);
+    cols.clip.push(it.clip_kind);
     cols.style.push(it.style || null); cols.prompt.push(it.prompt || null);
-    cols.slots.push(it.slots ? JSON.stringify(it.slots) : null);
     cols.seed.push(Number.isInteger(it.seed) ? it.seed : null);
     cols.force.push(it.force_prompt === true);
     cols.promptOnly.push(it.prompt_only === true);
@@ -96,24 +69,22 @@ async function enqueue(db, items, { batchId = null, providerId = null } = {}) {
     cols.hint.push(typeof it.hint === 'string' && it.hint ? it.hint : null);
   }
   const r = await db.query(
-    `INSERT INTO audio_jobs (batch_id, provider_id, subject_kind, subject_key, slot, clip_kind, drain_group,
-                             style, prompt, slots, seed, engine, needs_prompt, force_prompt, prompt_only, state,
-                             variants, hint)
-     SELECT $1, $2, k, key, s, c, g, st, pr, sl::jsonb, sd, en, needs, fp, po,
+    `INSERT INTO audio_jobs (batch_id, subject_kind, subject_key, slot, clip_kind, drain_group,
+                             style, prompt, seed, needs_prompt, force_prompt, prompt_only, state, variants, hint)
+     SELECT $1, k, key, s, c, c, st, pr, sd, needs, fp, po,
             CASE WHEN po AND NOT needs THEN 'done' ELSE 'queued' END, va, hi
        FROM (
          SELECT u.*, (u.fp OR (u.st IS NULL AND u.pr IS NULL AND (p.id IS NULL OR p.text = ''))) AS needs
-           FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
-                       $11::bigint[], $12::text[], $13::boolean[], $14::boolean[], $15::int[], $16::text[])
-             WITH ORDINALITY AS u(k, key, s, c, g, st, pr, sl, sd, en, fp, po, va, hi, ord)
+           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[],
+                       $9::boolean[], $10::boolean[], $11::int[], $12::text[])
+             WITH ORDINALITY AS u(k, key, s, c, st, pr, sd, fp, po, va, hi, ord)
            LEFT JOIN audio_prompts p ON p.active AND p.subject_kind = u.k AND p.subject_key = u.key AND p.slot = u.s
        ) x
-      -- Ids in item order: the join may reorder rows, and the drain claims
-      -- (and packs) by id.
+      -- Ids in item order: the join may reorder rows, and the drain claims by id.
       ORDER BY ord
      ON CONFLICT DO NOTHING RETURNING *`,
-    [batch, providerId, cols.kind, cols.key, cols.slot, cols.clip, cols.group, cols.style, cols.prompt, cols.slots, cols.seed,
-      cols.engine, cols.force, cols.promptOnly, cols.variants, cols.hint],
+    [batch, cols.kind, cols.key, cols.slot, cols.clip, cols.style, cols.prompt, cols.seed,
+      cols.force, cols.promptOnly, cols.variants, cols.hint],
   );
   const got = new Set(r.rows.map((j) => `${j.subject_kind}/${j.subject_key}/${j.slot}`));
   const already_live = items
@@ -122,71 +93,32 @@ async function enqueue(db, items, { batchId = null, providerId = null } = {}) {
   return { batch_id: batch, queued: r.rows, already_live };
 }
 
-// Claims up to `n` jobs of ONE drain group: the group (and provider pin) of
-// the first claimable job in DRAIN_ORDER. Only a PACKED group (sfx) takes
-// more than one -- music/ambience are one box call per job, so they stay one
-// job per claim whatever `n` is. Same provider_id only, because a batch is
-// one request to one box. Returned in id order.
+// Claims the next job, or null. `phase` (see phaseFilter) and `group` limit the
+// claim to one phase and one drain group.
 //
-// `first` takes its row FOR UPDATE SKIP LOCKED too, so a concurrent claimer
-// cannot pick the same head row; `pick` re-locks it in this same statement
-// (a transaction never blocks on its own lock).
-//
-// `phase` (see phaseFilter) limits the claim to one phase; the prompt phase
-// is always one job per claim, whatever the group. `group` limits it to one
-// drain group -- the audio phase drains a group at a time, right after
-// switching the box to that group's model.
-//
-// A SOLO sfx job -- one whose `variants` is set to anything but the pack
-// default (the slot card's own count) -- never joins a pack, since a pack
-// asks for one variant count for all its items: when the head is solo it is
-// claimed alone, and otherwise only non-solo jobs are picked.
-//
-// `batchIds` (SOMET-592 defect 2) restricts a claim to one click's own
-// enqueue(s): a single-slot card's Generate posts ONE item and must never
-// have its pack call sweep in a DIFFERENT, already-queued batch that
-// happens to sit in the same drain_group -- the exact bug reported (a click
-// on one creature's hurt sound pulled in 2 unrelated queued jobs). Every
-// batch gets a batch_id from enqueue() regardless, so this is a plain extra
-// WHERE term, never a caller-built fragment: null/absent keeps today's
-// whole-queue claim (a page-level "Generate All"/dispatch call never passes
-// it).
-async function claimBatch(db, n, { phase, group, batchIds } = {}) {
-  const limit = Number.isInteger(n) && n > 0 ? n : 1;
-  const only = phase === 'prompt' ? 1 : null;
+// `batchIds` (SOMET-592) restricts a claim to the caller's own enqueue(s): a
+// single slot card's Generate must never run other queued jobs. Null or absent
+// claims from the whole queue.
+async function claimNext(db, { phase, group, batchIds } = {}) {
   const scope = Array.isArray(batchIds) && batchIds.length ? batchIds : null;
-  const solo = (a) => `(${a}variants IS NOT NULL AND ${a}variants <> $6::int)`;
   const r = await db.query(
-    `WITH first AS (
-       SELECT id, drain_group, provider_id, ${solo('')} AS solo FROM audio_jobs
-        WHERE state = 'queued' AND (not_before IS NULL OR not_before <= now())
-          AND ${phaseFilter(phase)} AND ($4::text IS NULL OR drain_group = $4)
-          AND ($7::uuid[] IS NULL OR batch_id = ANY($7))
-        ORDER BY array_position($1::text[], drain_group), id
-        FOR UPDATE SKIP LOCKED LIMIT 1
-     ), pick AS (
-       SELECT j.id FROM audio_jobs j, first f
-        WHERE j.state = 'queued' AND (j.not_before IS NULL OR j.not_before <= now())
-          AND ${phaseFilter(phase, 'j')}
-          AND j.drain_group = f.drain_group AND j.provider_id IS NOT DISTINCT FROM f.provider_id
-          AND ($7::uuid[] IS NULL OR j.batch_id = ANY($7))
-          AND (CASE WHEN f.solo THEN j.id = f.id ELSE NOT ${solo('j.')} END)
-        ORDER BY j.id
-        LIMIT CASE WHEN $5::int IS NOT NULL THEN $5::int
-                   WHEN (SELECT drain_group FROM first) = ANY($3::text[]) THEN $2::int ELSE 1 END
-        FOR UPDATE OF j SKIP LOCKED
-     )
-     UPDATE audio_jobs SET state = 'running', attempts = attempts + 1, claimed_at = now(), updated_at = now()
-      WHERE id IN (SELECT id FROM pick)
+    `UPDATE audio_jobs SET state = 'running', attempts = attempts + 1, claimed_at = now(), updated_at = now()
+      WHERE id = (
+        SELECT id FROM audio_jobs
+         WHERE state = 'queued' AND (not_before IS NULL OR not_before <= now())
+           AND ${phaseFilter(phase)} AND ($2::text IS NULL OR drain_group = $2)
+           AND ($3::uuid[] IS NULL OR batch_id = ANY($3))
+         ORDER BY array_position($1::text[], drain_group), id
+         FOR UPDATE SKIP LOCKED LIMIT 1)
       RETURNING *`,
-    [DRAIN_ORDER, limit, PACKED_GROUPS, group || null, only, DEFAULT_SFX_VARIANTS, scope],
+    [DRAIN_ORDER, group || null, scope],
   );
-  return r.rows.sort((a, b) => Number(a.id) - Number(b.id));
+  return r.rows[0] || null;
 }
 
 // Whether `phase` (and `group`) has a job claimable right now. The drain asks
 // this before switching the box's model, so it never switches for a phase
-// or group that has nothing to run. `batchIds`: same scope as claimBatch, so
+// or group that has nothing to run. `batchIds`: same scope as claimNext, so
 // a scoped drain's own idle/phase-skip decisions stay confined to its batch.
 async function hasClaimable(db, { phase, group, batchIds } = {}) {
   const scope = Array.isArray(batchIds) && batchIds.length ? batchIds : null;
@@ -226,10 +158,7 @@ async function promptWritten(db, id) {
 }
 
 // Claimed jobs straight back to 'queued', attempt refunded, NO backoff. For
-// jobs that were never actually tried -- e.g. the rest of an sfx pack that
-// one unknown cue made the box refuse as a whole. fail(..., {refundAttempt})
-// is the busy-box variant: that one DOES back off, because the box said
-// "not now".
+// jobs that were never actually tried, such as one a stopped drain left waiting.
 async function release(db, ids) {
   if (!ids.length) return 0;
   return (await db.query(
@@ -247,7 +176,7 @@ async function complete(db, id, clipId) {
   );
 }
 
-// `refundAttempt` is for a BUSY box (HTTP 409/503, spec §2): "not now" is not
+// `refundAttempt` is for a service that is BUSY or away: "not now" is not
 // a strike against the job, so the attempt the claim just spent on it is
 // given back (GREATEST(attempts-1,0), same refund requeueOrphans already
 // does for an orphaned row) and it is always requeued -- MAX_ATTEMPTS is a
@@ -274,7 +203,7 @@ async function requeueOrphans(db) {
   return r.rowCount;
 }
 
-// Same phase/group/batchIds filter as claimBatch, so "nothing claimable yet"
+// Same phase/group/batchIds filter as claimNext, so "nothing claimable yet"
 // and "nothing left" are told apart over exactly the rows a claim could
 // take -- a scoped drain's idle wait must not be computed over the WHOLE
 // queue's backoffs when it can only ever claim its own batch.
@@ -458,14 +387,11 @@ async function deleteFailed(db, ids) {
 
 module.exports = {
   DRAIN_ORDER,
-  PACKED_GROUPS,
-  SFX_ENGINES,
   MAX_ATTEMPTS,
-  drainGroupFor,
   backoffMs,
   failureReasons,
   enqueue,
-  claimBatch,
+  claimNext,
   hasClaimable,
   promptWritten,
   release,

@@ -165,7 +165,7 @@ export function clampPage(page, total, pageSize = PAGE_SIZE) {
 
 // --- Selection --------------------------------------------------------------
 //
-// Upload-only rows (an sfx slot the provider has no cue for) can never be
+// Upload-only rows (an sfx slot with no cue) can never be
 // queued -- the server rejects them -- so they are never selectable, and the
 // page/all helpers skip them rather than selecting something the Queue button
 // would then have to drop.
@@ -215,7 +215,7 @@ export function selectionOutsideFilter(selected, matching) {
 // --- Queueing ---------------------------------------------------------------
 
 // How many sfx variants a queued job asks for. The default MUST equal the
-// backend's DEFAULT_SFX_VARIANTS (audioGeneration.js) -- the pack size a job
+// backend's DEFAULT_SFX_VARIANTS (audioGeneration.js) -- the number of variants a job
 // with no `variants` gets -- and audioSelection.test.js pins the two. The
 // route accepts 1..MAX_SFX_VARIANTS.
 export const DEFAULT_SFX_VARIANTS = 3;
@@ -224,9 +224,9 @@ export const MAX_SFX_VARIANTS = 5;
 // POST /api/audio/admin/jobs items for exactly the selected slots. `rowsById`
 // is a Map(slotId -> row) over ALL rows (not just the filtered ones -- the
 // selection may be hidden by the filter and is still queued). `style` goes on
-// music/ambience items when chosen (the route stores it; none means the box
-// suggests one per subject); `engine` goes on every sfx item (the route's
-// drain group; realistic when unset). `forcePrompt` (plan 2026-10-03, the
+// music/ambience items when chosen (none means the prompt writer picks one per
+// subject); with `styleKind` it goes only on items of that clip kind.
+// `forcePrompt` (plan 2026-10-03, the
 // "Force regenerate prompt" checkbox) puts `force_prompt: true` on every item,
 // so the prompt phase rewrites even a stored or hand-written prompt; unticked,
 // the field is left off and the server's default (false) applies.
@@ -236,7 +236,7 @@ export const MAX_SFX_VARIANTS = 5;
 // Upload-only rows and ids that no longer name a row are not sent and are
 // counted in `skipped`.
 export function queueItems(selected, rowsById, {
-  style = '', engine = 'realistic', forcePrompt = false, variants,
+  style = '', styleKind, forcePrompt = false, variants,
 } = {}) {
   const items = [];
   let skipped = 0;
@@ -246,9 +246,8 @@ export function queueItems(selected, rowsById, {
     if (!r || r.uploadOnly) { skipped += 1; continue; }
     const it = { subject_kind: r.kind, subject_key: r.key, slot: r.slot };
     if (r.clipKind === 'sfx') {
-      it.engine = engine || 'realistic';
       if (sendVariants) it.variants = variants;
-    } else if (style) it.style = style;
+    } else if (style && (!styleKind || styleKind === r.clipKind)) it.style = style;
     if (forcePrompt === true) it.force_prompt = true;
     items.push(it);
   }
@@ -301,17 +300,17 @@ export function enqueueSummary(results, clientSkipped = 0, error = null) {
   let queued = 0;
   let alreadyLive = 0;
   let skipped = clientSkipped || 0;
-  let noProvider = false;
+  let notSetUp = false;
   for (const json of list) {
     queued += ((json && json.queued) || []).length;
     alreadyLive += ((json && json.already_live) || []).length;
     skipped += ((json && json.rejected) || []).length;
-    if (json && json.started === false && json.reason === 'no_provider') noProvider = true;
+    if (json && json.started === false && json.reason === 'not_configured') notSetUp = true;
   }
   const parts = [`Queued ${queued}`];
   if (alreadyLive) parts.push(`${alreadyLive} already in flight`);
   if (skipped) parts.push(`${skipped} skipped`);
-  if (noProvider) parts.push('no audio provider — press Start once one is active');
+  if (notSetUp) parts.push('Forge Assets is not set up — press Start once it is');
   let message = parts.join(' — ');
   if (error) message = `Stopped after an error: ${error.message || error}. ${message} before it; the rest stay selected.`;
   return {

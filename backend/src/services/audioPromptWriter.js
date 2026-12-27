@@ -3,11 +3,10 @@
 // Writes ONE audio slot's prompt with the text model and stores it (spec
 // 2026-09-30 §5). Two contracts:
 //   music/ambience -> { style, prompt }: style constrained by the JSON
-//     schema's enum to the box's own styles for that clip kind, and checked
+//     schema's enum to our styles for that clip kind (forgeSoundPrompt.STYLES), and checked
 //     again here (a model that ignores the schema is the case to survive).
-//   sfx -> { entity }: a short phrase for the SOURCE of the sound, the same
-//     shape as the box's own cue defaults ("a steel sword", "an old wooden
-//     chest"). The cue already carries the action.
+//   sfx -> { entity }: a short phrase for the SOURCE of the sound ("a steel
+//     sword", "an old wooden chest"). The cue already carries the action.
 //
 // NEVER OVER A CHANGE (final review I1). A write takes seconds to minutes and
 // the batch picks its slots from a snapshot a day old, so the caller passes
@@ -23,8 +22,7 @@ const defaultTp = require('./textProvider');
 const defaultStore = require('./audioPrompts');
 const { buildContext, worldMusicStyle } = require('./audioPromptContext');
 const { slotKind } = require('./audioSubjects');
-const aiProviders = require('./aiProviders');
-const defaultRap = require('./remoteAudioProvider');
+const { STYLES } = require('./forgeSoundPrompt');
 
 const TEMPERATURE = () => {
   const raw = parseFloat(process.env.AUDIO_PROMPT_TEMPERATURE);
@@ -92,23 +90,6 @@ function validate(clipKind, json, styles) {
   return { style: json.style, text };
 }
 
-async function loadStyles(db, { rap = defaultRap } = {}) {
-  const provider = await aiProviders.loadActiveProviderWithSecret(db, 'audio');
-  if (!provider) return { music: [], ambience: [] };
-  const r = await rap.listStyles(provider);
-  if (!r.ok) return { music: [], ambience: [] };
-  // slots[style] = { featured: [...], mood: [...] }: the box's own choices for
-  // each style, used to give each world a lead instrument and mood.
-  const values = (slot) => (slot && Array.isArray(slot.values) ? slot.values : []);
-  return {
-    music: r.styles.filter((s) => s.kind === 'music').map((s) => s.value),
-    ambience: r.styles.filter((s) => s.kind === 'ambience').map((s) => s.value),
-    slots: Object.fromEntries(r.styles.map((s) => [s.value, {
-      featured: values(s.slots && s.slots.featured), mood: values(s.slots && s.slots.mood),
-    }])),
-  };
-}
-
 // A stable pick from `list` for `key`: the same world always gets the same
 // lead instrument, and different worlds spread across the list.
 function stablePick(list, key) {
@@ -119,31 +100,28 @@ function stablePick(list, key) {
 }
 
 // World music: the style comes from worldMusicStyle, not the model (live
-// 2026-10-04: the model chose "dungeon" for 18 of 20 worlds). Null when the
-// rule's style is not one the box offers -- then the model chooses as before.
-function fixedMusic(catalog, kind, key, clipKind, allowed, styles) {
+// 2026-10-04: the model chose "dungeon" for 18 of 20 worlds). Null when there
+// is no such rule for this slot; the model chooses then.
+function fixedMusic(catalog, kind, key, clipKind) {
   if (clipKind !== 'music' || kind !== 'world') return null;
   const style = worldMusicStyle(catalog.worlds.get(key), key);
-  if (!style || !allowed.includes(style)) return null;
-  const slots = (styles && styles.slots && styles.slots[style]) || {};
-  return { style, lead: stablePick(slots.featured, key), mood: stablePick(slots.mood, `${key}|mood`) };
+  if (!style) return null;
+  const { featured, mood } = STYLES.music[style];
+  return { style, lead: stablePick(featured, key), mood: stablePick(mood, `${key}|mood`) };
 }
 
 async function writeSlotPrompt(db, {
   kind, key, slot, hint = null,
 }, {
-  tp = defaultTp, store = defaultStore, catalog, styles, cue = null, boxOnly = false, expectActiveId,
+  tp = defaultTp, store = defaultStore, catalog, cue = null, boxOnly = false, expectActiveId,
 } = {}) {
   const clipKind = slotKind(kind, slot);
   if (!clipKind) return { ok: false, error: 'unknown subject or slot' };
   const context = buildContext(catalog, kind, key, slot, { cue });
   if (!context) return { ok: false, error: 'unknown subject' };
-  let allowed = clipKind === 'sfx' ? [] : (styles && styles[clipKind]) || [];
-  if (clipKind !== 'sfx' && !allowed.length) {
-    return { ok: false, error: `no ${clipKind} styles known -- add/refresh the audio provider first` };
-  }
+  let allowed = clipKind === 'sfx' ? [] : Object.keys(STYLES[clipKind]);
   const cleanHint = typeof hint === 'string' && hint.trim() ? hint.trim().slice(0, 200) : null;
-  const fixed = fixedMusic(catalog, kind, key, clipKind, allowed, styles);
+  const fixed = fixedMusic(catalog, kind, key, clipKind);
   if (fixed) allowed = [fixed.style];
   const request = {
     system: { sfx: SYSTEM_SFX, ambience: SYSTEM_AMBIENCE }[clipKind] || SYSTEM_MUSIC,
@@ -192,5 +170,5 @@ async function writeSlotPrompt(db, {
 }
 
 module.exports = {
-  writeSlotPrompt, loadStyles, SYSTEM_MUSIC, SYSTEM_AMBIENCE, SYSTEM_SFX,
+  writeSlotPrompt, SYSTEM_MUSIC, SYSTEM_AMBIENCE, SYSTEM_SFX,
 };

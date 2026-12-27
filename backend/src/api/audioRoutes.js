@@ -3,15 +3,9 @@
 // Game audio slice 1 (spec §2-4). Two audiences on one mount:
 //   /api/audio/world/:id and /api/audio/misses  -- playerGuard, the game client
 //   /api/audio/admin/*                          -- adminGuard, the Audio tab
-// The box token is read server-side only (loadProviderWithSecret /
-// loadActiveProviderWithSecret) and never appears in a response.
 const express = require('express');
 const { requireAdmin, requireAuth } = require('../auth/middleware.js');
-const rap = require('../services/remoteAudioProvider');
 const lib = require('../services/audioLibrary');
-const {
-  resolveAudioProvider, contextFor, boxTrackName, generateForSlot,
-} = require('../services/audioGeneration');
 const {
   SUBJECT_KINDS, MAX_SUBJECT_KEY, slotKind, subjectExists, slotNamesFor, cueFor,
 } = require('../services/audioSubjects');
@@ -20,8 +14,8 @@ const audioJobQueue = require('../services/audioJobQueue');
 const audioDispatcher = require('../services/audioDispatcher');
 const audioPrompts = require('../services/audioPrompts');
 const { loadPromptCatalog, buildContext, isStale } = require('../services/audioPromptContext');
-const { writeSlotPrompt, loadStyles } = require('../services/audioPromptWriter');
-const aiProviders = require('../services/aiProviders');
+const { writeSlotPrompt } = require('../services/audioPromptWriter');
+const { styleNames } = require('../services/forgeSoundPrompt');
 
 // A job id as the retry route accepts it: a positive integer, or a digit
 // string (pg hands bigint ids to the client as strings), no larger than
@@ -62,16 +56,12 @@ async function checkSubject(pool, kind, key, slot) {
   return { clipKind };
 }
 
-// The rest of a POST /admin/jobs item: what the slot card's synchronous
-// Generate / Write with model sent, so the same click can go through the
-// queue instead. Returns { variants, slots, hint, seed } (each undefined/null
-// when absent) or { error }.
-//   variants  sfx only, an integer 1-5 -- the same rule as /admin/generate.
-//   slots     music/ambience only, a plain object: /admin/generate passes
-//             b.slots to the box as given, so only the shape is checked.
+// The rest of a POST /admin/jobs item. Returns { variants, hint, seed } (each
+// undefined/null when absent) or { error }.
+//   variants  sfx only, an integer 1-5.
 //   hint      a string, trimmed and capped at 200 as writeSlotPrompt caps it;
 //             '' is no hint.
-//   seed      an integer.
+//   seed      a whole number forge-assets accepts.
 const MAX_HINT = 200;
 function checkJobExtras(it, clipKind) {
   const out = {};
@@ -82,17 +72,12 @@ function checkJobExtras(it, clipKind) {
     }
     out.variants = it.variants;
   }
-  if (it.slots !== undefined && it.slots !== null) {
-    if (clipKind === 'sfx') return { error: 'slots are for music and ambience only' };
-    if (typeof it.slots !== 'object' || Array.isArray(it.slots)) return { error: 'slots must be an object' };
-    out.slots = Object.keys(it.slots).length ? it.slots : null;
-  }
   if (it.hint !== undefined && it.hint !== null) {
     if (typeof it.hint !== 'string') return { error: 'hint must be a string' };
     out.hint = it.hint.trim().slice(0, MAX_HINT) || null;
   }
   if (it.seed !== undefined && it.seed !== null) {
-    if (!Number.isSafeInteger(it.seed)) return { error: 'seed must be an integer' };
+    if (!(Number.isInteger(it.seed) && it.seed >= 0 && it.seed <= 2 ** 48)) return { error: 'seed must be a whole number, 0 or more' };
     out.seed = it.seed;
   }
   return out;
@@ -104,29 +89,8 @@ function sendError(res, err) {
   return res.status(500).json({ error: 'audio request failed' });
 }
 
-// The style a hand edit may save: one the active audio provider reported
-// (models_cache holds style values plus "cue:"-prefixed cues). With no
-// provider or an empty cache there is nothing to check against, so any
-// style is accepted -- refusing would lock editing on a box-less install.
-async function unknownStyle(pool, style) {
-  if (!style) return false;
-  const p = await aiProviders.loadActiveProviderWithSecret(pool, 'audio');
-  const known = p && Array.isArray(p.models_cache) ? p.models_cache.filter((m) => !m.startsWith('cue:')) : [];
-  return known.length > 0 && !known.includes(style);
-}
-
-// The cues a provider offers ("cue:<name>" entries its Refresh wrote into
-// models_cache), or null when it lists none -- no provider, or one never
-// refreshed: then there is nothing to check against and nothing is refused,
-// the same box-less rule as unknownStyle above. A registry cue the box does
-// not offer (SOMET-627 mapped attack/idle/shoot before the box had them)
-// can only fail, so such slots are upload-only until the box adds the cue
-// and the provider is refreshed.
-function offeredCues(provider) {
-  const cache = provider && Array.isArray(provider.models_cache) ? provider.models_cache : [];
-  const cues = cache.filter((m) => typeof m === 'string' && m.startsWith('cue:')).map((m) => m.slice(4));
-  return cues.length ? new Set(cues) : null;
-}
+// The style a hand edit may save: one of ours for that kind of clip.
+const unknownStyle = (clipKind, style) => Boolean(style) && !styleNames()[clipKind].includes(style);
 
 module.exports = function audioRoutes(pool) {
   const router = express.Router();
@@ -169,10 +133,9 @@ module.exports = function audioRoutes(pool) {
       // Prompt coverage (spec 2026-09-30 §7): one read of every active prompt
       // and one catalog snapshot, never a query per slot. Stale needs the cue
       // for sfx slots; those come from the kind's subjectCues, loaded below.
-      const [activePrompts, promptCatalog, activeProvider] = await Promise.all([
-        audioPrompts.listAllActive(pool), loadPromptCatalog(pool), resolveAudioProvider(pool, null),
+      const [activePrompts, promptCatalog] = await Promise.all([
+        audioPrompts.listAllActive(pool), loadPromptCatalog(pool),
       ]);
-      const offered = offeredCues(activeProvider);
       const out = [];
       for (const [kind, def] of Object.entries(SUBJECT_KINDS)) {
         const entry = {
@@ -184,16 +147,6 @@ module.exports = function audioRoutes(pool) {
         };
         // eslint-disable-next-line no-await-in-loop
         if (def.subjectCues) entry.cues = await def.subjectCues(pool);
-        // The registry cues this group uses that the active provider does
-        // not offer -- the slot table and slot cards treat those slots as
-        // upload-only. Absent when nothing is missing or nothing is known.
-        if (entry.cues && offered) {
-          const missing = new Set();
-          for (const bySlot of Object.values(entry.cues)) {
-            for (const cue of Object.values(bySlot || {})) if (cue && !offered.has(cue)) missing.add(cue);
-          }
-          if (missing.size) entry.unofferedCues = [...missing].sort();
-        }
         // SOMET-605: which slots each subject carries, for kinds where that
         // varies (creature: boss slots only on boss rows). Absent = every
         // subject carries every slot in `slots`.
@@ -215,21 +168,29 @@ module.exports = function audioRoutes(pool) {
     } catch (err) { sendError(res, err); }
   });
 
+  // Whether sounds can be made here, and the styles to choose from.
+  router.get('/admin/setup', admin, async (req, res) => {
+    try { res.json({ ready: Boolean(await audioDispatcher.ready(pool)), styles: styleNames() }); }
+    catch (err) { sendError(res, err); }
+  });
+
   router.get('/admin/slots/:kind/:key', admin, async (req, res) => {
     try { res.json(await lib.subjectSlots(pool, req.params.kind, req.params.key)); }
     catch (err) { sendError(res, err); }
   });
 
+  // The "Suggest" button: a prompt from the text model, returned and not saved.
   router.post('/admin/propose', admin, async (req, res) => {
     const { subject_kind: kind, subject_key: key, slot } = req.body || {};
     try {
       const { clipKind, error } = await checkSubject(pool, kind, key, slot);
       if (error) return res.status(400).json({ error });
-      const provider = await resolveAudioProvider(pool, req.body.provider_id);
-      if (!provider) return res.status(503).json({ error: 'No active audio provider. Add one under AI Providers with modality "audio".' });
-      const r = await rap.propose(provider, { context: await contextFor(pool, kind, key, slot), kind: clipKind });
+      const cue = clipKind === 'sfx' ? await cueFor(pool, kind, key, slot) : null;
+      const r = await writeSlotPrompt(pool, { kind, key, slot }, {
+        catalog: await loadPromptCatalog(pool), cue, store: { save: async (_db, _kind, _key, _slot, row) => row },
+      });
       if (!r.ok) return res.status(502).json({ error: r.error });
-      res.json({ style: r.style, slots: r.slots, prompt: r.prompt });
+      res.json({ style: r.row.style, prompt: r.row.text });
     } catch (err) { sendError(res, err); }
   });
 
@@ -261,7 +222,7 @@ module.exports = function audioRoutes(pool) {
       if (error) return res.status(400).json({ error });
       if (typeof b.text !== 'string') return res.status(400).json({ error: 'text must be a string' });
       const style = clipKind === 'sfx' ? null : (typeof b.style === 'string' && b.style.trim() ? b.style.trim() : null);
-      if (await unknownStyle(pool, style)) return res.status(400).json({ error: `style '${style}' is not one the audio provider offers` });
+      if (unknownStyle(clipKind, style)) return res.status(400).json({ error: `style must be one of: ${styleNames()[clipKind].join(', ')}` });
       const row = await audioPrompts.save(pool, kind, key, slot, { style, text: b.text }, {
         expectActiveId: b.expect_active_id === undefined ? undefined : b.expect_active_id,
       });
@@ -277,15 +238,13 @@ module.exports = function audioRoutes(pool) {
     try {
       const { clipKind, error } = await checkSubject(pool, kind, key, slot);
       if (error) return res.status(400).json({ error });
-      const [catalog, styles] = await Promise.all([
-        loadPromptCatalog(pool), clipKind === 'sfx' ? { music: [], ambience: [] } : loadStyles(pool),
-      ]);
+      const catalog = await loadPromptCatalog(pool);
       const cue = clipKind === 'sfx' ? await cueFor(pool, kind, key, slot) : null;
       // Read BEFORE the model call: the call can take minutes, and a hand
       // edit saved meanwhile must win over the model answer (final review I1).
       const before = await audioPrompts.getActive(pool, kind, key, slot);
       const r = await writeSlotPrompt(pool, { kind, key, slot, hint: (req.body || {}).hint }, {
-        catalog, styles, cue, expectActiveId: before ? before.id : null,
+        catalog, cue, expectActiveId: before ? before.id : null,
       });
       if (!r.ok) {
         if (r.conflict) return res.status(409).json({ error: 'the prompt changed while the model was writing; reload it to see the current text' });
@@ -296,59 +255,6 @@ module.exports = function audioRoutes(pool) {
       if (err && err.status === 409) return res.status(409).json({ error: err.message });
       sendError(res, err);
     }
-  });
-
-  router.post('/admin/generate', admin, async (req, res) => {
-    const b = req.body || {};
-    try {
-      const { clipKind, error } = await checkSubject(pool, b.subject_kind, b.subject_key, b.slot);
-      if (error) return res.status(400).json({ error });
-      // sfx-only body fields (game audio slice 3, Task 3): `variants` is
-      // validated here, before any box call, the same way volume/weight are
-      // validated in PATCH /admin/bindings/:id above.
-      if (clipKind === 'sfx' && b.variants !== undefined
-        && !(Number.isInteger(b.variants) && b.variants >= 1 && b.variants <= 5)) {
-        return res.status(400).json({ error: 'variants must be an integer 1-5' });
-      }
-      const provider = await resolveAudioProvider(pool, b.provider_id);
-      if (!provider) return res.status(503).json({ error: 'No active audio provider. Add one under AI Providers with modality "audio".' });
-      // Always an explicit seed: the box caches by request, so a repeated or
-      // omitted seed hands back the previous file (spec §2).
-      const gen = await generateForSlot(pool, provider, {
-        subjectKind: b.subject_kind,
-        subjectKey: b.subject_key,
-        slot: b.slot,
-        clipKind,
-        style: b.style || null,
-        prompt: b.prompt || null,
-        slots: b.slots || null,
-        engine: typeof b.engine === 'string' ? b.engine : undefined,
-        variants: clipKind === 'sfx' && Number.isInteger(b.variants) ? b.variants : undefined,
-        seed: Number.isInteger(b.seed) ? b.seed : undefined,
-      });
-      // No request prompt and none stored (plan 2026-10-03): generate never
-      // proposes any more, so this is the caller's to fix -- write a prompt
-      // (or queue the slot, whose prompt phase writes one) -- not a box fault.
-      if (!gen.ok && gen.error === 'no prompt') return res.status(409).json({ error: 'no prompt' });
-      // An upload-only sfx slot (no cue, or one the provider has not reported)
-      // is the same kind of caller error: nothing the box did (SOMET-592).
-      if (!gen.ok && gen.uploadOnly) return res.status(409).json({ error: gen.error, retryable: false });
-      if (!gen.ok) return res.status(502).json({ error: gen.error, retryable: Boolean(gen.retryable) });
-      // sfx generates N variants at once (`{clips, bindings}`); music/ambience
-      // stay a single clip (`{clip, binding}`) -- callers of the existing
-      // shape (e.g. the Audio tab's music/ambience generate button) see no
-      // change.
-      if (clipKind === 'sfx') {
-        const body = { clips: gen.clips, bindings: gen.bindings };
-        // Review round 1, fix 1: a partial store (some variants bound, one or
-        // more failed mid-loop) is still a 201 -- the successful variants are
-        // real and already bound -- but `partial`/`error` must be visible so
-        // the caller does not treat it as identical to a full success.
-        if (gen.partial) { body.partial = true; body.error = gen.error; }
-        return res.status(201).json(body);
-      }
-      res.status(201).json({ clip: gen.clip, binding: gen.binding });
-    } catch (err) { sendError(res, err); }
   });
 
   router.post('/admin/upload', admin, express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '8mb' }), async (req, res) => {
@@ -477,20 +383,8 @@ module.exports = function audioRoutes(pool) {
   // --- Batch job routes (spec §2 Dispatcher, game audio slice 2) -----------
   //
   // The admin-facing surface over audioJobQueue.js / audioDispatcher.js,
-  // mirroring /api/art-jobs* in src/index.js. A route-started drain always
-  // runs through whatever audioDispatcher.__setDeps() last set (real
-  // generation by default; tests swap in fakes so this file never has to
-  // reach the real box to prove the routes work).
-  //
-  // audioDispatcher's own NO_PROVIDER precondition, exported so it is
-  // stated once: "no active audio provider AND no queued job pins one that
-  // resolves" is exactly what startDrain would otherwise discover
-  // asynchronously and report as stopped_reason 'no_provider' -- after it
-  // has already answered 202/201. Checking it here first turns that into an
-  // honest 503 up front, using the real resolveAudioProvider (this route
-  // never fakes generation resolution, only generateForSlot).
-  const hasResolvableAudioProvider = () => audioDispatcher.hasResolvableProvider(pool, { resolveAudioProvider });
-
+  // mirroring /api/art-jobs* in src/index.js. A route-started drain runs through
+  // whatever audioDispatcher.__setDeps() last set, so tests never reach the service.
   router.post('/admin/jobs', admin, async (req, res) => {
     const b = req.body || {};
     try {
@@ -508,14 +402,8 @@ module.exports = function audioRoutes(pool) {
         return res.status(400).json({ error: 'scoped must be a boolean' });
       }
       const scoped = b.scoped === true;
-      const providerId = Number.isInteger(b.provider_id) ? b.provider_id : null;
-      if (providerId !== null && !(await resolveAudioProvider(pool, providerId))) {
-        return res.status(400).json({ error: 'provider_id does not resolve to an active audio provider' });
-      }
       const rejected = [];
       const valid = [];
-      // The provider these jobs will run on (the pin, else the active one).
-      const offered = offeredCues(await resolveAudioProvider(pool, providerId));
       for (const item of b.items) {
         const it = item && typeof item === 'object' ? item : {};
         // eslint-disable-next-line no-await-in-loop
@@ -527,25 +415,11 @@ module.exports = function audioRoutes(pool) {
         const badFlag = ['force_prompt', 'prompt_only'].find((f) => it[f] !== undefined && typeof it[f] !== 'boolean');
         if (badFlag) { rejected.push({ item, error: `${badFlag} must be a boolean` }); continue; }
 
-        // sfx (slice 3): an upload-only slot has no cue on the box, so a
-        // job for it could never generate anything (spec §4) -- refused here
-        // rather than queued to fail later. The per-item engine is optional
-        // (realistic when absent) and picks the drain group.
-        if (clipKind === 'sfx') {
-          // eslint-disable-next-line no-await-in-loop
-          const cue = await cueFor(pool, it.subject_kind, it.subject_key, it.slot);
-          if (!cue) {
-            rejected.push({ item, error: 'upload only: no cue on the provider' });
-            continue;
-          }
-          if (offered && !offered.has(cue)) {
-            rejected.push({ item, error: `upload only: the provider has no cue '${cue}' registered` });
-            continue;
-          }
-          if (it.engine !== undefined && !audioJobQueue.SFX_ENGINES.includes(it.engine)) {
-            rejected.push({ item, error: "engine must be 'realistic' or 'retro'" });
-            continue;
-          }
+        // A slot with no cue has no action to make a sound for.
+        // eslint-disable-next-line no-await-in-loop
+        if (clipKind === 'sfx' && !(await cueFor(pool, it.subject_kind, it.subject_key, it.slot))) {
+          rejected.push({ item, error: 'upload only: this slot has no action to make a sound for' });
+          continue;
         }
 
         const extra = checkJobExtras(it, clipKind);
@@ -558,25 +432,23 @@ module.exports = function audioRoutes(pool) {
           clip_kind: clipKind,
           style: it.style || null,
           prompt: it.prompt || null,
-          engine: clipKind === 'sfx' ? it.engine : undefined,
           force_prompt: it.force_prompt === true,
           prompt_only: it.prompt_only === true,
           variants: extra.variants,
-          slots: extra.slots,
           hint: extra.hint,
           seed: extra.seed,
         });
       }
-      const enq = await audioJobQueue.enqueue(pool, valid, { providerId });
+      const enq = await audioJobQueue.enqueue(pool, valid);
       // start/reason are only meaningful (and only present in the response,
       // JSON.stringify drops undefined) when start was actually requested --
       // a queue-only call has nothing to report about a drain.
       let started;
       let reason;
       if (b.start === true) {
-        if (!(await hasResolvableAudioProvider())) {
+        if (!(await audioDispatcher.ready(pool))) {
           started = false;
-          reason = 'no_provider';
+          reason = 'not_configured';
         } else {
           try {
             audioDispatcher.startDrain(pool, scoped ? { batchId: enq.batch_id } : {});
@@ -622,11 +494,8 @@ module.exports = function audioRoutes(pool) {
 
   router.post('/admin/jobs/dispatch', admin, async (req, res) => {
     try {
-      if (!(await hasResolvableAudioProvider())) {
-        return res.status(503).json({
-          error: 'No active audio provider, and no queued job pins one that resolves. '
-            + 'Add or activate one under AI Providers with modality "audio".',
-        });
+      if (!(await audioDispatcher.ready(pool))) {
+        return res.status(503).json({ error: 'Forge Assets is not set up on this server.' });
       }
       res.status(202).json(audioDispatcher.startDrain(pool));
     } catch (err) {
@@ -694,5 +563,4 @@ module.exports = function audioRoutes(pool) {
   return router;
 };
 
-module.exports.boxTrackName = boxTrackName;
 module.exports.MAX_JOB_ITEMS = MAX_JOB_ITEMS;

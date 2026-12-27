@@ -72,10 +72,6 @@ const Pill = styled.span`
   font-size: 0.75rem; padding: 0.1rem 0.4rem; border-radius: 999px; margin-left: 0.35rem;
   background: var(--s2-bg-sunken); color: var(--s2-warning, var(--s2-danger)); white-space: nowrap;
 `;
-const EngineSelect = styled.select`
-  background: var(--s2-bg-sunken); color: var(--s2-text); border: 1px solid var(--s2-border-strong);
-  border-radius: 4px; padding: 0.3rem; font-size: 0.8rem;
-`;
 const VariantsInput = styled.input`
   width: 3rem; background: var(--s2-bg-sunken); color: var(--s2-text);
   border: 1px solid var(--s2-border-strong); border-radius: 4px; padding: 0.3rem; font-size: 0.8rem;
@@ -106,18 +102,14 @@ const formatWhen = (iso) => {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
 };
 
-// The two engines the box offers for sfx (spec §4): realistic is the
-// default, retro is cheaper (no model load) but lower fidelity.
-const SFX_ENGINES = [['realistic', 'Realistic'], ['retro', 'Retro']];
-
 // SOMET-591: shown on Suggest/Generate (here) and the batch Queue/Start
 // buttons (AudioSlotTable.jsx, AudioBatchPanel.jsx) whenever `canGenerate`
 // is false -- the one line of text repeated everywhere a generation control
-// is disabled for lack of a provider.
-const NO_PROVIDER_TITLE = 'No audio provider — add one under AI Providers';
+// is disabled because the service is not set up.
+const NOT_READY_TITLE = 'Forge Assets is not set up on this server';
 
 // Task 12 controller ruling: for sfx, Generate never sends a request-level
-// prompt -- the stored text becomes the box `entity` server-side. A dirty
+// prompt -- the server uses the stored text. A dirty
 // (unsaved) sfx draft would therefore generate from the OLD stored text
 // with no visible warning, so Generate is disabled until it's saved.
 const SFX_DIRTY_TITLE = 'Save the prompt first — SFX use the saved prompt';
@@ -127,7 +119,7 @@ const SFX_DIRTY_TITLE = 'Save the prompt first — SFX use the saved prompt';
 const LIVE_JOB_TITLE = 'This slot already has a queued or running job';
 
 function generateTitle({ canGenerate, live, sfxDirty }) {
-  if (!canGenerate) return NO_PROVIDER_TITLE;
+  if (!canGenerate) return NOT_READY_TITLE;
   if (live) return LIVE_JOB_TITLE;
   if (sfxDirty) return SFX_DIRTY_TITLE;
   return undefined;
@@ -300,9 +292,8 @@ function AdminLoadingInline() { return <Hint>Loading…</Hint>; }
 // preview plays across every card on the page.
 //
 // `cue` (game audio slice 3) is this subject's cue for THIS slot, from the
-// registry's `cues` map (undefined for a music/ambience slot, which has no
-// cue concept at all): `null` means upload-only (spec §4 -- three slots have
-// no cue on the box today), any string means the slot can generate.
+// registry's `cues` map (undefined for a music/ambience slot): `null` means
+// upload-only, any string means the slot can generate.
 function AudioSlotCard({
   subject, slot, clipKind, rows, playingId, onPlay, onStop, canGenerate = true, cue, prompt,
 }) {
@@ -318,10 +309,7 @@ function AudioSlotCard({
   // item queues nothing, and the admin must see that.
   const [enqueueNote, setEnqueueNote] = useState(null);
   const upload = useUploadAudio();
-  const [engine, setEngine] = useState('realistic');
   const [variants, setVariants] = useState(1);
-  // What Suggest returned: its style and the box slots for THAT style.
-  const [proposal, setProposal] = useState(null);
   const [showPicker, setShowPicker] = useState(false);
   const [loopUpload, setLoopUpload] = useState(false);
   const canLoop = loopEditable(subject.kind, slot);
@@ -384,7 +372,6 @@ function AudioSlotCard({
           // prompt store itself, so Save stays the one path that commits it.
           setStyleDraft(r.style || '');
           setTextDraft(r.prompt || '');
-          setProposal({ style: r.style || '', slots: r.slots || null });
         },
       },
     );
@@ -408,12 +395,12 @@ function AudioSlotCard({
   const onGenerate = () => {
     enqueue(generate, generateItem(isSfx
       ? {
-        subject, slot, engine, variants, forcePrompt,
+        subject, slot, variants, forcePrompt,
       }
       : {
         subject, slot, ...generatePromptFields({
           isSfx, styleDraft, textDraft, active,
-        }), proposal, forcePrompt,
+        }), forcePrompt,
       }), 'Generate');
   };
 
@@ -465,14 +452,11 @@ function AudioSlotCard({
       </ClipList>
       {rows.length === 0 && <Hint>No clips bound to this slot yet.</Hint>}
 
-      {uploadOnly && <Hint>Upload only — the provider has no cue for this slot.</Hint>}
+      {uploadOnly && <Hint>Upload only — this slot has no action to make a sound for.</Hint>}
 
       {/* The prompt editor (Task 12, spec §9): every slot that can generate
           gets one, sfx included -- an sfx slot edits its "sound source"
-          text (no style field; see SFX_ENGINES above for its only other
-          knob), which becomes the box's `entity` server-side rather than a
-          request-level prompt. Upload-only slots have no cue and no prompt
-          row at all. */}
+          text (no style field). Upload-only slots have no prompt row. */}
       {!uploadOnly && (
         <>
           <PromptRow>
@@ -510,7 +494,7 @@ function AudioSlotCard({
             <Secondary
               type="button"
               disabled={blockedFor(write) || !canGenerate}
-              title={!canGenerate ? NO_PROVIDER_TITLE : (live ? LIVE_JOB_TITLE : undefined)}
+              title={!canGenerate ? NOT_READY_TITLE : (live ? LIVE_JOB_TITLE : undefined)}
               onClick={onWrite}
             >
               {write.isPending ? 'Queuing…' : 'Write with model'}
@@ -550,24 +534,13 @@ function AudioSlotCard({
           <Secondary
             type="button"
             disabled={propose.isPending || !canGenerate}
-            title={canGenerate ? undefined : NO_PROVIDER_TITLE}
+            title={canGenerate ? undefined : NOT_READY_TITLE}
             onClick={onSuggest}
           >
             {propose.isPending ? 'Suggesting…' : 'Suggest'}
           </Secondary>
         )}
         {isSfx && !uploadOnly && (
-          <>
-            <InlineLabel>
-              Engine
-              <EngineSelect
-                value={engine}
-                aria-label={`Engine for ${slot}`}
-                onChange={(e) => setEngine(e.target.value)}
-              >
-                {SFX_ENGINES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </EngineSelect>
-            </InlineLabel>
             <InlineLabel>
               Variants
               <VariantsInput
@@ -579,7 +552,6 @@ function AudioSlotCard({
                 }}
               />
             </InlineLabel>
-          </>
         )}
         {!uploadOnly && (
           <>

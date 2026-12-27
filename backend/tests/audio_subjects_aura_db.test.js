@@ -44,14 +44,14 @@ test('aura.list and .exists read the real aura_effects catalog', { skip }, async
   }
 });
 
-test('aura.subjectCues covers every listed aura; only the sfx-typed apply slot carries a (null) cue', { skip }, async () => {
+test('aura.subjectCues covers every listed aura; only the sfx-typed apply slot carries a cue', { skip }, async () => {
   const pool = new Pool({ connectionString: url });
   try {
     const names = await subjects.SUBJECT_KINDS.aura.list(pool);
     const cues = await subjects.SUBJECT_KINDS.aura.subjectCues(pool);
     assert.deepEqual(Object.keys(cues).sort(), [...names].sort());
     for (const name of names) {
-      assert.deepEqual(cues[name], { apply: null }, name);
+      assert.deepEqual(cues[name], { apply: 'aura' }, name);
     }
   } finally {
     await pool.end();

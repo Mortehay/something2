@@ -85,12 +85,12 @@ const Failures = styled.div`
 `;
 
 const GROUP_LABEL = {
-  music: 'Music', ambience: 'Ambience', sfx_realistic: 'SFX (realistic)', sfx_retro: 'SFX (retro)',
+  music: 'Music', ambience: 'Ambience', sfx: 'Sound effects',
 };
 // SOMET-591: same tooltip AudioSlotCard's Suggest/Generate and
 // AudioSlotTable's Queue use, so only Start (a generation control) is
-// gated -- Stop/Retry failed/Clear stay enabled with no provider.
-const NO_PROVIDER_TITLE = 'No audio provider — add one under AI Providers';
+// gated -- Stop/Retry failed/Clear stay enabled without it.
+const NOT_READY_TITLE = 'Forge Assets is not set up on this server';
 
 function AudioBatchPanel({
   run, stats, recent, failureReasons, canGenerate = true,
@@ -127,7 +127,7 @@ function AudioBatchPanel({
           {progress.phase === 'stopped' && <strong>Batch stopped · {progress.done} done{progress.failed ? `, ${progress.failed} failed` : ''}</strong>}
           {progress.phase === 'idle' && <strong>No batch jobs</strong>}
         </div>
-        {progress.backoff > 0 && <span>{progress.backoff} waiting on a busy provider</span>}
+        {progress.backoff > 0 && <span>{progress.backoff} waiting to try again</span>}
       </Head>
 
       {progress.total > 0 && (
@@ -172,7 +172,7 @@ function AudioBatchPanel({
         <Button
           type="button"
           disabled={running || start.isPending || !canGenerate}
-          title={canGenerate ? undefined : NO_PROVIDER_TITLE}
+          title={canGenerate ? undefined : NOT_READY_TITLE}
           onClick={() => start.mutate()}
         >
           {running ? 'Running…' : 'Start'}

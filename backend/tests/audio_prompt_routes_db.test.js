@@ -2,6 +2,7 @@ require('./helpers/auth.js');
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
+const { worldMusicStyle } = require('../src/services/audioPromptContext');
 const request = require('supertest');
 const { Pool } = require('pg');
 const { app, __setPool } = require('../src/index.js');
@@ -14,6 +15,9 @@ const { withAdvisoryLock, AI_PROVIDERS_LOCK_KEY, AUDIO_JOBS_LOCK_KEY } = require
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'no TEST_DATABASE_URL -- refusing to mutate a real database' : false;
+
+// The style our rule gives a peaceful world with no village.
+const STYLE = worldMusicStyle({ allows_fast_travel: true }, 'x');
 
 test('audio prompt routes', { skip }, async (t) => {
   const pool = new Pool({ connectionString: url });
@@ -32,19 +36,7 @@ test('audio prompt routes', { skip }, async (t) => {
       if (req.url === '/api/text') {
         res.statusCode = textStatus;
         if (textStatus !== 200) return res.end('{"detail":"nope"}');
-        return res.end(JSON.stringify({ text: '', json: { style: 'village', prompt: 'gentle lute' }, model: 'qwen-instruct', ms: 5 }));
-      }
-      if (req.url.startsWith('/api/audio/styles')) {
-        // Both a music and an ambience style: the ambience/write case below
-        // exercises the text-model-failure path (textStatus flipped to
-        // 400), which needs loadStyles() to find an ambience style to allow
-        // through to that model call in the first place -- an ambience-less
-        // fixture would fail earlier, on "no ambience styles known", with no
-        // `via` at all.
-        return res.end(JSON.stringify(req.url.includes('kind=sfx') ? [] : [
-          { value: 'village', label: 'Village', kind: 'music', slots: {} },
-          { value: 'wind', label: 'Wind', kind: 'ambience', slots: {} },
-        ]));
+        return res.end(JSON.stringify({ text: '', json: { style: STYLE, prompt: 'gentle lute' }, model: 'qwen-instruct', ms: 5 }));
       }
       res.statusCode = 404; res.end('{}');
     });
@@ -52,7 +44,7 @@ test('audio prompt routes', { skip }, async (t) => {
   await new Promise((r) => box.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${box.address().port}`;
 
-  const worldId = (await pool.query('INSERT INTO worlds (name, seed) VALUES ($1, 1) RETURNING id', [tag])).rows[0].id;
+  const worldId = (await pool.query('INSERT INTO worlds (name, seed, allows_fast_travel) VALUES ($1, 1, true) RETURNING id', [tag])).rows[0].id;
   const u = (await pool.query(
     "INSERT INTO users (username, password_hash, role) VALUES ($1, 'x', 'admin') RETURNING id, username, role, token_version", [tag])).rows[0];
   const auth = `Bearer ${signToken({ userId: u.id, username: u.username, role: u.role, tokenVersion: u.token_version })}`;
@@ -69,7 +61,7 @@ test('audio prompt routes', { skip }, async (t) => {
       await pool.query('DELETE FROM users WHERE id = ANY($1)', [[u.id, pu.id]]);
     } finally { await pool.end(); }
   });
-  // AI_PROVIDERS_LOCK_KEY (see advisoryLock.js): park every active audio/text
+  // AI_PROVIDERS_LOCK_KEY (see advisoryLock.js): park every active text
   // provider and activate this file's fake box, restoring INSIDE the lock --
   // a t.after hook would run after the lock is already released.
   // Peers enqueue and drain jobs for every world, this file's included, and a drain writes
@@ -78,18 +70,18 @@ test('audio prompt routes', { skip }, async (t) => {
     () => withAdvisoryLock(pool, AI_PROVIDERS_LOCK_KEY, fn));
   await underLocks(async () => {
     const parked = (await pool.query(
-      "UPDATE ai_providers SET is_active = false WHERE is_active AND modality IN ('audio', 'text') RETURNING id")).rows.map((r) => r.id);
+      "UPDATE ai_providers SET is_active = false WHERE is_active AND modality = 'text' RETURNING id")).rows.map((r) => r.id);
     const provIds = (await pool.query(
       `INSERT INTO ai_providers (name, base_url, request_template, modality, is_active, auth_token, models_cache)
-       VALUES ($1, $2, '{}', 'text', true, 'k', '[]'::jsonb), ($3, $2, '{}', 'audio', true, 'k', '["village"]'::jsonb) RETURNING id`,
-      [`${tag}-t`, base, `${tag}-a`])).rows.map((r) => r.id);
+       VALUES ($1, $2, '{}', 'text', true, 'k', '[]'::jsonb) RETURNING id`,
+      [`${tag}-t`, base])).rows.map((r) => r.id);
     try {
       const P = `/api/audio/admin/prompts/world/${encodeURIComponent(tag)}`;
 
       // write with the model
       const w = await request(app).post(`${P}/music/write`).set('Authorization', auth).send({ hint: 'sleepy' });
       assert.equal(w.status, 201, JSON.stringify(w.body));
-      assert.deepEqual([w.body.style, w.body.text, w.body.via, w.body.hint], ['village', 'gentle lute', 'box', 'sleepy']);
+      assert.deepEqual([w.body.style, w.body.text, w.body.via, w.body.hint], [STYLE, 'gentle lute', 'box', 'sleepy']);
       const sent = seen.find((s) => s.url === '/api/text').body;
       assert.match(sent.prompt, new RegExp(`world "${tag}"`));
 
@@ -98,7 +90,7 @@ test('audio prompt routes', { skip }, async (t) => {
       assert.equal(g.body.music.active.id, w.body.id);
       assert.equal(g.body.music.stale, false);
 
-      // hand edit with a style the box does not know -> 400
+      // hand edit with a style we do not have -> 400
       const badStyle = await request(app).put(`${P}/music`).set('Authorization', auth)
         .send({ style: 'forrest', text: 'x', expect_active_id: w.body.id });
       assert.equal(badStyle.status, 400);
@@ -114,6 +106,12 @@ test('audio prompt routes', { skip }, async (t) => {
       const stale = await request(app).put(`${P}/music`).set('Authorization', auth)
         .send({ style: 'village', text: 'late', expect_active_id: w.body.id });
       assert.equal(stale.status, 409);
+
+      // Suggest: a prompt from the model, not saved.
+      const suggested = await request(app).post('/api/audio/admin/propose').set('Authorization', auth)
+        .send({ subject_kind: 'world', subject_key: tag, slot: 'music' });
+      assert.deepEqual([suggested.status, suggested.body], [200, { style: STYLE, prompt: 'gentle lute' }]);
+      assert.equal((await request(app).get(P).set('Authorization', auth)).body.music.active.text, 'my own');
 
       // subjects carries prompt state
       const subj = await request(app).get('/api/audio/admin/subjects').set('Authorization', auth);

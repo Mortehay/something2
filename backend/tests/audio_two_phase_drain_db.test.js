@@ -1,18 +1,14 @@
 // backend/tests/audio_two_phase_drain_db.test.js
 //
-// The phased drain (plan 2026-10-03, Task 2). The GPU box holds ONE model at
-// a time, so the drain writes every pending prompt with the text model, then
-// switches to each audio group's model and generates -- never interleaving
-// the two. Every fake below RECORDS its call into one ordered list, and the
-// cases assert on that list, so an interleaving (or a propose) shows up as a
-// wrong sequence rather than slipping past a fake that answers regardless.
+// The phased drain: every pending prompt is written with the text model before
+// any sound is made. Every fake below RECORDS its call into one ordered list,
+// so an interleaving shows up as a wrong sequence.
 //
 // Real queue, dispatcher, prompt writer (audioPromptWriter + audioPrompts)
-// and generateForSlot against the scratch DB. Faked: the box (switch,
-// generate, sfx-pack), the text model (tp.complete), the style list, the
-// clip store and the sleep. Worlds are inserted per run with a tagged name,
-// so the writer's real catalog lookup finds them; every row this file writes
-// is removed in t.after.
+// and generateForSlot against the scratch DB. Faked: the text box's switch,
+// the text model (tp.complete), forge-assets, the clip store and the sleep.
+// Worlds are inserted per run with a tagged name, so the writer's real catalog
+// lookup finds them; every row this file writes is removed in t.after.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -23,12 +19,12 @@ const q = require('../src/services/audioJobQueue');
 const d = require('../src/services/audioDispatcher');
 const gen = require('../src/services/audioGeneration');
 const prompts = require('../src/services/audioPrompts');
+const { sha1Of } = require('../src/services/audioLibrary');
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'no TEST_DATABASE_URL -- refusing to write to a real database' : false;
 const OGG = fs.readFileSync(path.join(__dirname, 'fixtures/audio/tone.ogg'));
 const BRAIN = 'brain:qwen3.6-35b-a3b';
-const ACE = 'audio:ace-step';
 const NO_TEXT = 'no text provider — add one under AI Providers';
 
 async function waitIdle(timeoutMs = 10000) {
@@ -80,22 +76,17 @@ test('audio drain in phases', { skip }, async (t) => {
     // One recorder for the whole box + text model, reset per case.
     const calls = [];
     let written = 0;
-    const provider = {
-      id: null, base_url: 'http://box.invalid', modality: 'audio', models_cache: ['cue:hit', 'cue:death'],
-      models_by_group: { music: 'audio:ace-step', ambience: 'audio:stable-audio' },
-    };
     const textProvider = { id: null, modality: 'text', model: 'qwen3.6-35b-a3b', base_url: 'http://box.invalid' };
     const fakeLib = {
-      bindClip: async () => ({}),
+      boundClipSha1s: async () => new Set(),
+      sha1Of,
       storeAndBindClip: async () => ({ clip: { id: null }, binding: { id: null } }),
     };
-    const rap = {
-      propose: async () => { calls.push('propose'); throw new Error('propose must not be called'); },
-      generateTrack: async (p, body) => {
-        calls.push(`generate:${body.prompt}`);
-        return {
-          ok: true, buffer: OGG, durationMs: 2000, loopStartMs: 0, loopEndMs: 2000, prompt: body.prompt, seed: body.seed,
-        };
+    // Records the slot's own text, which our style words follow after a comma.
+    const forge = {
+      make: async ({ args }) => {
+        calls.push(`generate:${args.prompt.split(', ')[0]}`);
+        return { ok: true, clips: [{ buffer: OGG, durationMs: 2000, seed: 1 }], prompt: args.prompt, stored: async () => {} };
       },
     };
     const tp = {
@@ -109,14 +100,13 @@ test('audio drain in phases', { skip }, async (t) => {
     };
     const okSwitch = async (p, model) => { calls.push(`switch:${model}`); return { ok: true, json: {} }; };
     const depsWith = (over = {}) => ({
-      resolveAudioProvider: async () => provider,
+      ready: () => true,
       subjectExists: async () => true,
       sleep: async () => {},
       switchModel: okSwitch,
       loadTextProvider: async () => textProvider,
       tp,
-      loadStyles: async () => ({ music: ['medieval_fantasy'], ambience: ['forest'] }),
-      generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap, lib: fakeLib }),
+      generateForSlot: (db, spec, o) => gen.generateForSlot(db, spec, { ...o, forge, lib: fakeLib }),
       ...over,
     });
     const reset = () => { d.__resetRun(); calls.length = 0; };
@@ -154,7 +144,7 @@ test('audio drain in phases', { skip }, async (t) => {
         await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`${tag}-nq-%`]);
       });
 
-      await t.test('(a) prompts first under the text model, then one switch and every generate -- never interleaved, no propose', async () => {
+      await t.test('(a) prompts first under the text model, then every generate -- never interleaved', async () => {
         reset();
         const keys = await Promise.all(['a1', 'a2', 'a3', 'a4', 'a5'].map(world));
         await prompts.save(pool, 'world', keys[3], 'music', { style: 'village', text: 'stored four' });
@@ -167,7 +157,7 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.equal(s.done, 5);
         assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), [
           `switch:${BRAIN}`, 'text', 'text', 'text',
-          `switch:${ACE}`, 'generate', 'generate', 'generate', 'generate', 'generate',
+          'generate', 'generate', 'generate', 'generate', 'generate',
         ]);
         const sent = calls.filter((c) => c.startsWith('generate:')).map((c) => c.slice('generate:'.length)).sort();
         assert.deepEqual(sent, [`written ${tag} 1`, `written ${tag} 2`, `written ${tag} 3`, 'stored five', 'stored four'].sort(),
@@ -184,7 +174,6 @@ test('audio drain in phases', { skip }, async (t) => {
       await t.test('(b) a switch refused 409 twice then accepted ends with 0 failed; waiting is shown while it waits', async () => {
         reset();
         const k = await world('b1');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored b' });
         await q.enqueue(pool, [music(k)]);
         let refusals = 0;
         const seenWaiting = [];
@@ -205,10 +194,10 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.equal(s.stopped_reason, 'empty', s.error);
         assert.equal(s.failed, 0);
         assert.equal(s.done, 1);
-        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), [`switch:${ACE}`, `switch:${ACE}`, `switch:${ACE}`, 'generate']);
+        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), [`switch:${BRAIN}`, `switch:${BRAIN}`, `switch:${BRAIN}`, 'text', 'generate']);
         const w = seenWaiting.find(Boolean);
         assert.ok(w, 'run.waiting was set during the wait');
-        assert.equal(w.model, ACE);
+        assert.equal(w.model, BRAIN);
         assert.match(w.reason, /a job is queued/);
         assert.ok(!Number.isNaN(Date.parse(w.since)), 'since is a timestamp');
         assert.equal(s.waiting, null, 'waiting is cleared once the switch went through');
@@ -241,7 +230,7 @@ test('audio drain in phases', { skip }, async (t) => {
         d.startDrain(pool, { deps: depsWith() });
         const s = await waitIdle();
         assert.equal(s.failed, 0, s.error);
-        assert.deepEqual(calls, [`switch:${BRAIN}`, 'text'], 'no audio switch and no generate');
+        assert.deepEqual(calls, [`switch:${BRAIN}`, 'text'], 'no generate');
         const j = await jobOf(k);
         assert.deepEqual([j.state, j.needs_prompt], ['done', false]);
         const active = await prompts.getActive(pool, 'world', k, 'music');
@@ -255,24 +244,22 @@ test('audio drain in phases', { skip }, async (t) => {
         await prompts.save(pool, 'world', p2, 'music', { style: 'village', text: 'stored e2' });
         await q.enqueue(pool, [music(p1), music(p2)]);
         let enqueued = false;
-        const lateRap = {
-          ...rap,
-          generateTrack: async (p, body) => {
-            const r = await rap.generateTrack(p, body);
+        const lateForge = {
+          make: async (o) => {
             if (!enqueued) { enqueued = true; await q.enqueue(pool, [music(late)]); }
-            return r;
+            return forge.make(o);
           },
         };
         d.startDrain(pool, {
-          deps: depsWith({ generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: lateRap, lib: fakeLib }) }),
+          deps: depsWith({ generateForSlot: (db, spec, o) => gen.generateForSlot(db, spec, { ...o, forge: lateForge, lib: fakeLib }) }),
         });
         const s = await waitIdle();
         assert.equal(s.failed, 0, s.error);
         assert.equal(s.done, 3);
         assert.deepEqual(calls.map((c) => c.replace(/^generate:written.*/, 'generate:written')), [
-          `switch:${ACE}`, 'generate:stored e1', 'generate:stored e2',
+          'generate:stored e1', 'generate:stored e2',
           `switch:${BRAIN}`, 'text',
-          `switch:${ACE}`, 'generate:written',
+          'generate:written',
         ]);
       });
 
@@ -292,7 +279,6 @@ test('audio drain in phases', { skip }, async (t) => {
       await t.test('(g) Stop during a 409 wait ends the drain as stopped; the job is not failed', async () => {
         reset();
         const k = await world('g1');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored g' });
         await q.enqueue(pool, [music(k)]);
         let sleeps = 0;
         d.startDrain(pool, {
@@ -307,116 +293,12 @@ test('audio drain in phases', { skip }, async (t) => {
         const s = await waitIdle();
         assert.equal(s.stopped_reason, 'stopped');
         assert.equal(s.failed, 0);
-        assert.ok(calls.every((c) => c === `switch:${ACE}`), JSON.stringify(calls));
+        assert.ok(calls.every((c) => c === `switch:${BRAIN}`), JSON.stringify(calls));
         const j = await jobOf(k);
         assert.deepEqual([j.state, j.attempts], ['queued', 0], 'never claimed, never failed');
         await pool.query('DELETE FROM audio_jobs WHERE subject_key = $1', [k]);
       });
 
-      await t.test('a sfx_retro job switches to the model configured on the provider row for that group', async () => {
-        reset();
-        await q.enqueue(pool, [{
-          subject_kind: 'creature', subject_key: `${tag}-q-retro`, slot: 'hurt', clip_kind: 'sfx', engine: 'retro', prompt: 'a beast',
-        }]);
-        const generateSfxPack = async (p, body) => ({
-          ok: true,
-          items: body.items.map((it) => ({
-            ok: true, cue: it.cue, entity: it.entity, clips: [{ buffer: OGG, durationMs: 500 }], prompt: 'p', seed: 1, cached: false,
-          })),
-        });
-        d.startDrain(pool, {
-          deps: depsWith({
-            resolveAudioProvider: async () => ({ ...provider, models_by_group: { sfx_retro: 'audio:retro-engine' } }),
-            generateSfxPackForJobs: (db, p, jobs, opts) => gen.generateSfxPackForJobs(db, p, jobs, {
-              ...opts, rap: { generateSfxPack }, lib: fakeLib,
-            }),
-            generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, {
-              rap: { ...rap, generateSfx: async () => ({ ok: true, clips: [{ buffer: OGG, durationMs: 500 }], prompt: 'p', seed: 1 }) }, lib: fakeLib,
-            }),
-          }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.failed, 0, s.error);
-        assert.equal(s.done, 1);
-        assert.deepEqual(calls.filter((c) => c.startsWith('switch:')), ['switch:audio:retro-engine']);
-      });
-
-      await t.test('a refusal naming another model switches to it and retries, for a group with no map entry', async () => {
-        reset();
-        const sfx = (key) => ({
-          subject_kind: 'creature', subject_key: `${tag}-${key}`, slot: 'hurt', clip_kind: 'sfx', engine: 'realistic', prompt: 'a beast',
-        });
-        await q.enqueue(pool, [sfx('r1'), sfx('r2')]);
-        let packs = 0;
-        const generateSfxPack = async (p, body) => {
-          packs += 1;
-          calls.push(`pack:${body.items.length}`);
-          if (packs === 1) {
-            return {
-              ok: false, status: 409, retryable: true,
-              error: `audio service answered 409 for POST /api/audio/sfx-pack: requested audio:foley-x, but ${BRAIN} holds the card`,
-            };
-          }
-          return {
-            ok: true,
-            items: body.items.map((it) => ({
-              ok: true, cue: it.cue, entity: it.entity, clips: [{ buffer: OGG, durationMs: 500 }], prompt: 'p', seed: 1, cached: false,
-            })),
-          };
-        };
-        d.startDrain(pool, {
-          deps: depsWith({
-            generateSfxPackForJobs: (db, p, jobs, opts) => gen.generateSfxPackForJobs(db, p, jobs, {
-              ...opts, rap: { generateSfxPack }, lib: fakeLib,
-            }),
-          }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.equal(s.failed, 0, s.error);
-        assert.equal(s.done, 2);
-        assert.deepEqual(calls, ['pack:2', 'switch:audio:foley-x', 'pack:2'], 'no up-front switch for sfx; the refusal named the model');
-        const rows = (await pool.query(
-          'SELECT state, attempts FROM audio_jobs WHERE subject_key LIKE $1 ORDER BY id', [`${tag}-r%`])).rows;
-        assert.deepEqual(rows, [{ state: 'done', attempts: 1 }, { state: 'done', attempts: 1 }], 'the refused try was refunded');
-      });
-      // The slot card's own inputs, carried by the queue.
-      await t.test('an sfx job with variants 5 runs alone and asks for 5; variants-null jobs still pack', async () => {
-        reset();
-        const sfx = (key, extra = {}) => ({
-          subject_kind: 'creature', subject_key: `${tag}-${key}`, slot: 'hurt', clip_kind: 'sfx', engine: 'realistic', prompt: 'a beast', ...extra,
-        });
-        await q.enqueue(pool, [sfx('v-solo', { variants: 5 }), sfx('v-a'), sfx('v-b')]);
-        const clipsFor = (n) => Array.from({ length: n }, (_, i) => ({ buffer: Buffer.concat([OGG, Buffer.from([i])]), durationMs: 500 }));
-        const sfxRap = {
-          generateSfx: async (p, body) => {
-            calls.push(`sfx:${body.entity}:${body.variants}`);
-            return { ok: true, clips: clipsFor(body.variants), cached: false, prompt: body.entity, seed: body.seed };
-          },
-          generateSfxPack: async (p, body) => {
-            calls.push(`pack:${body.items.length}:${body.variants}`);
-            return {
-              ok: true,
-              items: body.items.map((it) => ({
-                ok: true, cue: it.cue, entity: it.entity, clips: clipsFor(body.variants), prompt: 'p', seed: 1, cached: false,
-              })),
-            };
-          },
-        };
-        d.startDrain(pool, {
-          deps: depsWith({
-            generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: sfxRap, lib: fakeLib }),
-            generateSfxPackForJobs: (db, p, jobs, opts) => gen.generateSfxPackForJobs(db, p, jobs, { ...opts, rap: sfxRap, lib: fakeLib }),
-          }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.equal(s.failed, 0, s.error);
-        assert.equal(s.done, 3);
-        // A tagged creature's entity text is its lower-cased key (entityPhrase).
-        assert.deepEqual(calls, [`sfx:${`${tag}-v-solo`.toLowerCase()}:5`, `pack:2:${gen.DEFAULT_SFX_VARIANTS}`],
-          'the variants-5 job went alone with its own count; the others packed with the default');
-      });
 
       await t.test("a job's hint reaches the text model's request", async () => {
         reset();
@@ -434,208 +316,6 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.match(requests[0], /^Admin hint: stormy sea shanty$/m);
         const active = await prompts.getActive(pool, 'world', k, 'music');
         assert.equal(active.hint, 'stormy sea shanty', 'the stored prompt records the hint');
-      });
-
-      await t.test("a job's slots reach generateTrack", async () => {
-        reset();
-        const k = await world('s1');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored s' });
-        await q.enqueue(pool, [music(k, { slots: { mood: 'calm and sunny' } })]);
-        const bodies = [];
-        const slotRap = { ...rap, generateTrack: async (p, body) => { bodies.push(body); return rap.generateTrack(p, body); } };
-        d.startDrain(pool, {
-          deps: depsWith({ generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: slotRap, lib: fakeLib }) }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.failed, 0, s.error);
-        assert.equal(bodies.length, 1);
-        assert.deepEqual(bodies[0].slots, { mood: 'calm and sunny' });
-      });
-      // --- Review fixes (2026-10-04) ---------------------------------------
-      const REFUSED_ACE = 'audio service failed: s2-world-x is not built yet and cannot be built now: Model gateway: '
-        + `requested ${ACE}, but ${BRAIN} was selected in the UI and holds the card`;
-      // AUDIO_BREAKER_TRIP=1: any result counted as a provider fault ends the
-      // drain at once with 'breaker' -- so a drain that ends 'empty' proves
-      // no refusal was counted.
-      const withTrip1 = async (fn) => {
-        const prev = process.env.AUDIO_BREAKER_TRIP;
-        process.env.AUDIO_BREAKER_TRIP = '1';
-        try { return await fn(); } finally {
-          if (prev === undefined) delete process.env.AUDIO_BREAKER_TRIP; else process.env.AUDIO_BREAKER_TRIP = prev;
-        }
-      };
-
-      await t.test('a refusal reported as a failed job-log row (no status) switches and retries; never failed, never a fault', async () => {
-        reset();
-        const k = await world('lr1');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored lr' });
-        await q.enqueue(pool, [music(k)]);
-        let tries = 0;
-        const refusingRap = {
-          ...rap,
-          generateTrack: async (p, body) => {
-            tries += 1;
-            if (tries === 1) {
-              calls.push('generate:refused');
-              return { ok: false, error: REFUSED_ACE, providerFault: true };
-            }
-            return rap.generateTrack(p, body);
-          },
-        };
-        const s = await withTrip1(async () => {
-          d.startDrain(pool, {
-            deps: depsWith({ generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: refusingRap, lib: fakeLib }) }),
-          });
-          return waitIdle();
-        });
-        assert.equal(s.stopped_reason, 'empty', `a refusal tripped the breaker or ended the drain: ${s.error}`);
-        assert.deepEqual([s.done, s.failed], [1, 0]);
-        assert.deepEqual(calls, [`switch:${ACE}`, 'generate:refused', `switch:${ACE}`, 'generate:stored lr']);
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.attempts], ['done', 1], 'the refused try was refunded');
-      });
-
-      // SOMET-685. The box's own words, 2026-11-02: llm-server (outside the
-      // gateway) still held the card after the prompt phase.
-      const HELD = 'audio service failed: {"detail":"Not enough free VRAM: 9.0 GiB free of 12.0, needs '
-        + '9.8 GiB. Another process holds the card - usually llm-server\'s chat model, which unloads '
-        + 'after 2 idle minutes. Retry then."}';
-
-      await t.test('a held card is waited out for the time the box names; never failed, never a fault', async () => {
-        reset();
-        const k = await world('hc1');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored hc' });
-        await q.enqueue(pool, [music(k)]);
-        let tries = 0;
-        const heldRap = {
-          ...rap,
-          generateTrack: async (p, body) => {
-            tries += 1;
-            if (tries === 1) { calls.push('generate:held'); return { ok: false, error: HELD, status: 500 }; }
-            return rap.generateTrack(p, body);
-          },
-        };
-        let slept = 0;
-        const s = await withTrip1(async () => {
-          d.startDrain(pool, {
-            deps: depsWith({
-              generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: heldRap, lib: fakeLib }),
-              sleep: async (ms) => { slept += ms; },
-            }),
-          });
-          return waitIdle();
-        });
-        assert.equal(s.stopped_reason, 'empty', `a held card tripped the breaker or ended the drain: ${s.error}`);
-        assert.deepEqual([s.done, s.failed], [1, 0]);
-        assert.equal(slept, 2 * 60_000 + 10_000, 'the pause is the idle time the box named, plus the margin');
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.attempts], ['done', 1], 'the held try was refunded');
-      });
-
-      await t.test('a card that stays held ends the drain as busy, with the job still queued', async () => {
-        reset();
-        const k = await world('hc2');
-        await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'stored hc2' });
-        await q.enqueue(pool, [music(k)]);
-        let tries = 0;
-        const heldRap = { ...rap, generateTrack: async () => { tries += 1; return { ok: false, error: HELD, status: 500 }; } };
-        const s = await withTrip1(async () => {
-          d.startDrain(pool, {
-            deps: depsWith({ generateForSlot: (db, p, spec) => gen.generateForSlot(db, p, spec, { rap: heldRap, lib: fakeLib }) }),
-          });
-          return waitIdle();
-        });
-        assert.equal(s.stopped_reason, 'busy', s.error);
-        assert.match(s.error || '', /held by another process/);
-        assert.equal(tries, 4, 'three held answers are waited out, the fourth ends the drain');
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.attempts], ['queued', 0], 'not failed, and no attempt spent');
-        // Left queued on purpose above; the next case's drain must not draw it.
-        await pool.query('DELETE FROM audio_jobs WHERE subject_key = $1', [k]);
-      });
-
-      const sfxJob = (key) => ({
-        subject_kind: 'creature', subject_key: `${tag}-${key}`, slot: 'hurt', clip_kind: 'sfx', engine: 'realistic', prompt: 'a beast',
-      });
-      const okItem = (it) => ({
-        ok: true, cue: it.cue, entity: it.entity, clips: [{ buffer: OGG, durationMs: 500 }], prompt: 'p', seed: 1, cached: false,
-      });
-      const packDeps = (generateSfxPack) => depsWith({
-        generateSfxPackForJobs: (db, p, jobs, opts) => gen.generateSfxPackForJobs(db, p, jobs, {
-          ...opts, rap: { generateSfxPack }, lib: fakeLib,
-        }),
-      });
-
-      await t.test('a whole-pack refusal reported without a status switches and re-sends the pack', async () => {
-        reset();
-        await q.enqueue(pool, [sfxJob('wp-a'), sfxJob('wp-b')]);
-        let packs = 0;
-        const s = await withTrip1(async () => {
-          d.startDrain(pool, {
-            deps: packDeps(async (p, body) => {
-              packs += 1;
-              calls.push(`pack:${body.items.length}`);
-              if (packs === 1) {
-                return {
-                  ok: false, providerFault: true,
-                  error: `audio service failed: Model gateway: requested audio:sfx-x, but 1 job(s) queued for the active model ${BRAIN}`,
-                };
-              }
-              return { ok: true, items: body.items.map(okItem) };
-            }),
-          });
-          return waitIdle();
-        });
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.deepEqual([s.done, s.failed], [2, 0]);
-        assert.deepEqual(calls, ['pack:2', 'switch:audio:sfx-x', 'pack:2']);
-      });
-
-      await t.test('a per-item refusal inside a pack switches and re-sends only that item', async () => {
-        reset();
-        await q.enqueue(pool, [sfxJob('pi-a'), sfxJob('pi-b')]);
-        let packs = 0;
-        const refusedEntity = `${tag}-pi-b`.toLowerCase();
-        const s = await withTrip1(async () => {
-          d.startDrain(pool, {
-            deps: packDeps(async (p, body) => {
-              packs += 1;
-              calls.push(`pack:${body.items.length}`);
-              return {
-                ok: true,
-                items: body.items.map((it) => (packs === 1 && it.entity === refusedEntity
-                  ? {
-                    ok: false, cue: it.cue, entity: it.entity, providerFault: true,
-                    error: `Model gateway: requested audio:sfx-y, but ${BRAIN} holds the card`,
-                  }
-                  : okItem(it))),
-              };
-            }),
-          });
-          return waitIdle();
-        });
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.deepEqual([s.done, s.failed], [2, 0]);
-        assert.deepEqual(calls, ['pack:2', 'switch:audio:sfx-y', 'pack:1']);
-        const rows = (await pool.query(
-          'SELECT subject_key, state, attempts FROM audio_jobs WHERE subject_key LIKE $1 ORDER BY id', [`${tag}-pi-%`])).rows;
-        assert.deepEqual(rows.map((r) => [r.state, r.attempts]), [['done', 1], ['done', 1]]);
-      });
-
-      await t.test('every cycle switches at its group boundary, even to the model the last cycle used', async () => {
-        reset();
-        const [b1, b2] = await Promise.all(['bd1', 'bd2'].map(world));
-        await prompts.save(pool, 'world', b1, 'music', { style: 'village', text: 'stored bd1' });
-        await prompts.save(pool, 'world', b2, 'music', { style: 'village', text: 'stored bd2' });
-        await q.enqueue(pool, [music(b1), music(b2)]);
-        // bd2 becomes claimable only after the first cycle has ended.
-        await pool.query("UPDATE audio_jobs SET not_before = now() + interval '400 milliseconds' WHERE subject_key = $1", [b2]);
-        d.startDrain(pool, {
-          deps: depsWith({ sleep: (ms) => new Promise((r) => { setTimeout(r, Math.min(ms, 50)); }) }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.failed, 0, s.error);
-        assert.deepEqual(calls, [`switch:${ACE}`, 'generate:stored bd1', `switch:${ACE}`, 'generate:stored bd2']);
       });
 
       await t.test('force_prompt over an explicit prompt: generation uses the newly written prompt', async () => {
@@ -659,8 +339,7 @@ test('audio drain in phases', { skip }, async (t) => {
         const s = await waitIdle();
         assert.equal(s.stopped_reason, 'empty', s.error);
         assert.equal(s.failed, 0, s.error);
-        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), ['text', `switch:${ACE}`, 'generate'],
-          'only the audio phase switches; no brain: switch for a non-box text provider');
+        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), ['text', 'generate']);
       });
 
       await t.test('a text provider with no model fails its prompt jobs with that reason; nothing waits', async () => {
@@ -683,7 +362,7 @@ test('audio drain in phases', { skip }, async (t) => {
         d.startDrain(pool, { deps: depsWith({ loadTextProvider: async () => null }) });
         const s = await waitIdle();
         assert.deepEqual([s.done, s.failed], [1, 0], s.error);
-        assert.deepEqual(calls, [`switch:${ACE}`, 'generate:written meanwhile']);
+        assert.deepEqual(calls, ['generate:written meanwhile']);
       });
 
       await t.test('a subject added after the prompt phase read its catalog is found on a reload, not failed', async () => {

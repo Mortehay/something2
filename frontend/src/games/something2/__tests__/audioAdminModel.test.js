@@ -3,28 +3,15 @@ import {
   generateItem, loopEditable, uploadParams,
 } from '../useAudioAdmin.js';
 
-// Final review F7 (SOMET-590): Suggest returns a style AND the box's slot
-// values for that style. If the admin then types a different style, those
-// slots belong to the old style and must not be sent with the new one.
 describe('generateItem', () => {
   const subject = { kind: 'world', key: 'vale' };
-  const proposal = { style: 'village', slots: { tempo: 'slow' } };
 
-  it('sends the suggested slots with the suggested style', () => {
-    expect(generateItem({ subject, slot: 'music', style: 'village', prompt: 'p', proposal })).toEqual({
-      subject_kind: 'world', subject_key: 'vale', slot: 'music', style: 'village', prompt: 'p', slots: { tempo: 'slow' },
+  it('carries the style and prompt, and leaves empty ones off', () => {
+    expect(generateItem({ subject, slot: 'music', style: 'village', prompt: 'p' })).toEqual({
+      subject_kind: 'world', subject_key: 'vale', slot: 'music', style: 'village', prompt: 'p',
     });
-  });
-
-  it('drops the suggested slots once the style was edited by hand', () => {
-    const body = generateItem({ subject, slot: 'music', style: 'dungeon', prompt: '', proposal });
-    expect(body.style).toBe('dungeon');
-    expect(body.slots).toBeUndefined();
-    expect(body.prompt).toBeUndefined();
-  });
-
-  it('sends no slots without a suggestion', () => {
-    expect(generateItem({ subject, slot: 'music', style: '', prompt: '', proposal: null }).slots).toBeUndefined();
+    const body = generateItem({ subject, slot: 'music', style: '', prompt: '' });
+    expect([body.style, body.prompt]).toEqual([undefined, undefined]);
   });
 });
 

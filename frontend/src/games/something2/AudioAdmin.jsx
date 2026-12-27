@@ -10,18 +10,15 @@
 // audioLibrary.js); the table's selection/filter/paging rules live in
 // audioSelection.js and the batch progress arithmetic in audioBatch.js.
 // This file fetches, owns the post-drain refresh, and renders.
-import {
-  useEffect, useMemo, useRef, useState,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import styled from 'styled-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  useAudioSubjects, useAudioMisses, useAudioJobs, useAudioSlotJobs,
+  useAudioSubjects, useAudioMisses, useAudioJobs, useAudioSlotJobs, useAudioSetup,
   SUBJECTS_KEY, MISSES_KEY, ALL_SLOTS_KEY, CLIPS_KEY_PREFIX, SLOT_JOBS_KEY,
 } from './useAudioAdmin.js';
 import { hasBatchActivity, shouldPoll, doneRose } from './audioBatch.js';
-import { useAiProviders, audioProviderState } from './useAiProviders.js';
 import { useAudioPreview } from './useAudioPreview.js';
 import AdminLoading from './AdminLoading.jsx';
 import AudioBatchPanel from './AudioBatchPanel.jsx';
@@ -46,10 +43,7 @@ function AudioAdmin() {
   const qc = useQueryClient();
   const { subjects, isLoadingSubjects, subjectsError } = useAudioSubjects();
   const { misses } = useAudioMisses();
-  const { activeAudioProvider, isLoadingProviders, providersError } = useAiProviders();
-  const { canGenerate, banner } = audioProviderState({
-    activeAudioProvider, isLoading: isLoadingProviders, error: providersError,
-  });
+  const { canGenerate, banner, styles } = useAudioSetup();
   const {
     run, stats, recent, failureReasons,
   } = useAudioJobs();
@@ -59,10 +53,6 @@ function AudioAdmin() {
   const [tab, setTab] = useState('subjects');
   const preview = useAudioPreview();
 
-  const styleNames = useMemo(() => (
-    (activeAudioProvider?.models_cache || []).filter((m) => !m.startsWith('cue:'))
-  ), [activeAudioProvider]);
-
   // Review fix (SOMET-591): the post-drain cache refresh lives HERE, not in
   // AudioBatchPanel, and fires on run.running true -> false rather than on a
   // phase transition into finished/stopped specifically.
@@ -71,7 +61,7 @@ function AudioAdmin() {
   // the panel, stays mounted across the Subjects/Library tab switch and owns
   // the useAudioJobs() poll this reads from -- a drain that ended while an
   // admin was on the Library tab (the panel unmounted) never invalidated
-  // anything. (2) Stop, the breaker, an unexpected error and no_provider all
+  // anything. (2) Stop, the breaker, an unexpected error and no setup all
   // typically leave jobs still queued, so the phase after they fire is
   // 'queued', not 'finished'/'stopped' -- watching for "left running" catches
   // every ending, not only the two that happen to end with an empty queue.
@@ -117,16 +107,16 @@ function AudioAdmin() {
       <h2>Audio</h2>
       {/* Non-blocking (SOMET-591 fix): the tab below stays usable -- library,
           upload, bind-from-library, volume/weight/remove, the batch panel's
-          Retry/Clear/Stop, and the failed-slot retries all work without a
-          provider. Only the generation controls (Suggest/Generate/Queue/Start)
+          Retry/Clear/Stop, and the failed-slot retries all work without Forge
+          Assets. Only the generation controls (Suggest/Generate/Queue/Start)
           are disabled, via canGenerate threaded down to them. */}
       {banner === 'none' && (
         <Hint>
-          No audio provider — add one under{' '}
-          <Link to="/game/settings">AI Providers</Link> with modality Audio.
+          Forge Assets is not set up on this server, so sounds can only be uploaded. See the{' '}
+          <Link to="/game/forge-assets">Forge Assets</Link> tab.
         </Hint>
       )}
-      {banner === 'error' && <Err>Could not load AI providers.</Err>}
+      {banner === 'error' && <Err>Could not ask whether Forge Assets is set up.</Err>}
       <Tabs>
         <TabButton type="button" $active={tab === 'subjects'} onClick={() => setTab('subjects')}>Subjects</TabButton>
         <TabButton type="button" $active={tab === 'library'} onClick={() => setTab('library')}>Library</TabButton>
@@ -151,7 +141,7 @@ function AudioAdmin() {
             misses={misses}
             slotJobs={slotJobs}
             canGenerate={canGenerate}
-            styleNames={styleNames}
+            styles={styles}
           />
         </>
       )}

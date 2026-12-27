@@ -5,30 +5,18 @@
 // world/biome's music or ambience right where they already edit that
 // subject, instead of hunting for it again in the Audio tab.
 //
-// Upload/library/bind/remove/volume/weight all work with no provider
-// configured at all, and AudioSlotCard disables only its Suggest/Generate
-// buttons via `canGenerate` (SOMET-591) -- it never hides itself behind a
-// missing provider, which is exactly the state AudioAdmin's own former "no
-// provider" early-return used to hide the whole tab behind.
-//
-// AudioAdmin passes `canGenerate` down explicitly (it already derives it
-// once from useAiProviders() for its own banner). MapsAdmin/BiomesAdmin embed
-// this component directly with no such prop, so when it's omitted this
-// derives the same value itself from useAiProviders() -- same rule, same
-// query cache entry, so the world/biome editors disable Suggest/Generate in
-// lockstep with the Audio tab rather than drifting from it. Loading defaults
-// to enabled (see audioProviderState) so a slow fetch doesn't flash the
-// buttons disabled for a moment on first mount.
+// Upload/library/bind/remove/volume/weight all work without Forge Assets;
+// AudioSlotCard disables only its generation buttons via `canGenerate`.
+// AudioAdmin passes it down; MapsAdmin/BiomesAdmin do not, so it is read here.
 //
 // It also must not throw while useAudioSubjects() is loading or errored --
 // those two pages render this unconditionally once a world/biome exists, so
 // a slow or failed subjects fetch cannot take the whole editor card down
 // with it.
 import styled from 'styled-components';
-import { useAudioSubjects, useSubjectSlots, usePrompts } from './useAudioAdmin.js';
+import { useAudioSubjects, useSubjectSlots, usePrompts, useAudioSetup } from './useAudioAdmin.js';
 import { subjectSlotsFor } from './audioBatch.js';
 import { useAudioPreview } from './useAudioPreview.js';
-import { useAiProviders, audioProviderState } from './useAiProviders.js';
 import AdminLoading from './AdminLoading.jsx';
 import AudioSlotCard from './AudioSlotCard.jsx';
 
@@ -52,12 +40,8 @@ function SubjectSounds({
   // One request per subject (Task 12), not one per card: every AudioSlotCard
   // below reads its own slot out of this single `prompts` map.
   const { prompts } = usePrompts(kind, subjectKey);
-  const { activeAudioProvider, isLoadingProviders, providersError } = useAiProviders();
-  const canGenerate = canGenerateProp === undefined
-    ? audioProviderState({
-      activeAudioProvider, isLoading: isLoadingProviders, error: providersError,
-    }).canGenerate
-    : canGenerateProp;
+  const setup = useAudioSetup();
+  const canGenerate = canGenerateProp === undefined ? setup.canGenerate : canGenerateProp;
   // Its own preview instance, not a prop from the caller: MapCard and
   // BiomeCard have no audio playback state of their own to lend it, and
   // AudioAdmin's own Subjects/Library tabs are mutually exclusive (only one

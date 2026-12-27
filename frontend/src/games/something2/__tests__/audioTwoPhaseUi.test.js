@@ -14,19 +14,18 @@ describe('the queue request body', () => {
   it('carries force_prompt on each item when Force is ticked', async () => {
     const { items } = queueItems(new Set([row.id]), rowsById, { forcePrompt: true });
     const sent = [];
-    await queueInChunks(items, async (chunk) => { sent.push(jobsRequestBody(chunk, undefined)); return {}; });
+    await queueInChunks(items, async (chunk) => { sent.push(jobsRequestBody(chunk)); return {}; });
     expect(sent).toEqual([{
       items: [{ subject_kind: 'world', subject_key: 'Ash', slot: 'music', force_prompt: true }],
       start: true,
-      provider_id: undefined,
     }]);
   });
 
-  it('carries no force_prompt when Force is unticked, and passes an integer provider id', async () => {
+  it('carries no force_prompt when Force is unticked', async () => {
     const { items } = queueItems(new Set([row.id]), rowsById, {});
-    const body = jobsRequestBody(items, 4);
+    const body = jobsRequestBody(items);
     expect(body).toEqual({
-      items: [{ subject_kind: 'world', subject_key: 'Ash', slot: 'music' }], start: true, provider_id: 4,
+      items: [{ subject_kind: 'world', subject_key: 'Ash', slot: 'music' }], start: true,
     });
     expect(JSON.parse(JSON.stringify(body)).items[0]).not.toHaveProperty('force_prompt');
   });

@@ -288,7 +288,7 @@ dbTest('SET NULL fk from excluded table does not block delete', async (t, pool, 
     const doc = readDoc('sx_clips');
     assert.deepStrictEqual(doc.tables.audio_clips.map((r) => r.label), ['sx_clip'], 'only sx_ clips (rowFilter)');
     const job = await one(pub, `INSERT INTO audio_jobs (batch_id, subject_kind, subject_key, slot, clip_kind, drain_group, state, clip_id)
-      VALUES (gen_random_uuid(), 'sx', 'sx_job', 'hit', 'sfx', 'sfx_retro', 'done', $1) RETURNING id`, [clip.id]);
+      VALUES (gen_random_uuid(), 'sx', 'sx_job', 'hit', 'sfx', 'sfx', 'done', $1) RETURNING id`, [clip.id]);
     doc.tables.audio_clips = [];
     writeDoc('sx_clips', doc);
     const p = await previewSeed(pub, 'sx_clips');

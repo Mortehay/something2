@@ -56,26 +56,20 @@ function fetchSlots(kind, key) {
 }
 
 // The slot card's Generate, as ONE POST /admin/jobs item (plan 2026-10-03:
-// a single click goes through the queue, so it runs the same prompt ->
-// switch -> audio phases as a batch). Suggest's `slots` are the box's values
-// FOR the style it suggested, so they are only sent while the style field
-// still holds that style -- a hand-edited style sends none.
+// a single click goes through the queue, so it runs the same prompt -> audio
+// phases as a batch).
 //
-// `engine`/`variants` are sfx-only (game audio slice 3): AudioSlotCard omits
-// them entirely for music/ambience slots, so they are undefined there and
-// dropped from the JSON body the same way style/prompt/slots already are.
+// `variants` is sfx-only: AudioSlotCard omits it for music/ambience slots.
 // `seed` is sent only when it is an integer (the card has no seed control
 // today). `forcePrompt` is the card's "Force regenerate prompt" checkbox;
 // unticked, the field is left off and the server's default (false) applies.
 export function generateItem({
-  subject, slot, style, prompt, proposal, engine, variants, seed, forcePrompt,
+  subject, slot, style, prompt, variants, seed, forcePrompt,
 }) {
   return {
     subject_kind: subject.kind, subject_key: subject.key, slot,
     style: style || undefined,
     prompt: prompt || undefined,
-    slots: (proposal && proposal.slots && proposal.style === style) ? proposal.slots : undefined,
-    engine: engine || undefined,
     variants: Number.isInteger(variants) ? variants : undefined,
     seed: Number.isInteger(seed) ? seed : undefined,
     force_prompt: forcePrompt === true ? true : undefined,
@@ -101,8 +95,8 @@ export function writeItem({ subject, slot, hint }) {
 // 201 even when it queued nothing: the item can be `rejected` (with the
 // reason) or `already_live` (the slot has a queued or running job already),
 // and neither may be swallowed -- the admin pressed a button and nothing
-// will happen. `started:false, reason:'no_provider'` means it is queued but
-// no drain will run it until a provider exists.
+// will happen. `started:false, reason:'not_configured'` means it is queued
+// but no drain will run it until Forge Assets is set up.
 export function singleEnqueueMessage(json, what = 'Generate') {
   const j = json || {};
   const rejected = Array.isArray(j.rejected) ? j.rejected : [];
@@ -115,8 +109,8 @@ export function singleEnqueueMessage(json, what = 'Generate') {
   if (!(Array.isArray(j.queued) && j.queued.length)) {
     return { ok: false, message: `${what} not queued` };
   }
-  if (j.started === false && j.reason === 'no_provider') {
-    return { ok: true, message: `${what} queued — no audio provider, press Start once one is active` };
+  if (j.started === false && j.reason === 'not_configured') {
+    return { ok: true, message: `${what} queued — Forge Assets is not set up, press Start once it is` };
   }
   // SOMET-592 defect 2: this click's own scoped drain could not start
   // because a DIFFERENT drain (scoped to someone else's batch) is already
@@ -177,6 +171,24 @@ export function useAudioSubjects() {
     queryFn: () => getJson(`${API_URL}/api/audio/admin/subjects`, 'the audio subjects'),
   });
   return { subjects: data || [], isLoadingSubjects: isLoading, subjectsError: error || null };
+}
+
+// Only a settled answer of "not set up" disables generation: while loading, or
+// when the question itself failed, the buttons stay on. Everything else on the
+// Audio tab works without the service.
+export function audioSetupState({ setup, error }) {
+  if (error) return { canGenerate: true, banner: 'error' };
+  if (setup && !setup.ready) return { canGenerate: false, banner: 'none' };
+  return { canGenerate: true, banner: null };
+}
+
+// Whether Forge Assets is set up, and { music: [...], ambience: [...] } styles.
+export function useAudioSetup() {
+  const { data, error } = useQuery({
+    queryKey: ['audio-setup'],
+    queryFn: () => getJson(`${API_URL}/api/audio/admin/setup`, 'the audio setup'),
+  });
+  return { ...audioSetupState({ setup: data, error }), styles: data ? data.styles : null };
 }
 
 export function useSubjectSlots(kind, key) {
@@ -379,23 +391,21 @@ export function useAudioSlotJobs({ poll = false, pollWhen } = {}) {
 // starts to what I just enqueued" signal: only enqueueSlotJob below sets
 // it. The batch panel's Queue/Start and "Generate All" keep draining the
 // WHOLE queue, exactly as before -- they call this with `scoped` left out.
-export function jobsRequestBody(items, providerId, { scoped } = {}) {
+export function jobsRequestBody(items, { scoped } = {}) {
   return {
     items,
     start: true,
-    provider_id: Number.isInteger(providerId) ? providerId : undefined,
     scoped: scoped === true ? true : undefined,
   };
 }
 
 // One slot card's Generate or Write with model: a single-item enqueue with
 // start:true, SCOPED to this one click's own batch (SOMET-592 defect 2) --
-// the drain it starts never claims a different, already-queued job, even
-// one that would otherwise fit in the same sfx pack call. Resolves to the
+// the drain it starts never claims a different, already-queued job. Resolves to the
 // route's JSON; the card reads singleEnqueueMessage(json) to report a
 // rejected, already-live, or drain_busy item.
 export async function enqueueSlotJob(item) {
-  const { res, json } = await post('/api/audio/admin/jobs', jobsRequestBody([item], undefined, { scoped: true }));
+  const { res, json } = await post('/api/audio/admin/jobs', jobsRequestBody([item], { scoped: true }));
   if (!res.ok) throw new Error(json.error || 'Failed to queue the job');
   return json;
 }
@@ -426,8 +436,8 @@ export function useSubjectRefresh(kind, key) {
 export function useEnqueueAudioJobs() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ items, providerId }) => queueInChunks(items, async (chunk) => {
-      const { res, json } = await post('/api/audio/admin/jobs', jobsRequestBody(chunk, providerId));
+    mutationFn: async ({ items }) => queueInChunks(items, async (chunk) => {
+      const { res, json } = await post('/api/audio/admin/jobs', jobsRequestBody(chunk));
       if (!res.ok) throw new Error(json.error || 'Failed to queue the batch');
       return json;
     }),
@@ -444,7 +454,7 @@ export function useStartAudioDrain() {
       // 409 is an admin pressing Start twice (or another tab already did) --
       // not a fault, same reading useStartArtBatch gives it.
       if (res.status === 409) throw new Error(json.error || 'A batch is already running');
-      if (res.status === 503) throw new Error(json.error || 'No active audio provider');
+      if (res.status === 503) throw new Error(json.error || 'Forge Assets is not set up on this server');
       if (!res.ok) throw new Error(json.error || 'Failed to start the batch');
       return json;
     },

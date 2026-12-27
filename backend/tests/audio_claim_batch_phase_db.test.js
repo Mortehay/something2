@@ -1,4 +1,4 @@
-// SOMET-620: a bad merge left TWO `async function claimBatch` in
+// SOMET-620: a bad merge left TWO `async function claimNext` in
 // audioJobQueue.js; the later, phase-blind one won, so the prompt-phase drain
 // re-claimed the same job forever.
 const test = require('node:test');
@@ -18,10 +18,10 @@ test('audioJobQueue.js defines each function exactly once', () => {
   const names = [...src.matchAll(/^(?:async )?function (\w+)\(/gm)].map((m) => m[1]);
   const dupes = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(dupes, [], `duplicate definitions shadow each other: ${dupes}`);
-  assert.equal(names.filter((n) => n === 'claimBatch').length, 1, 'claimBatch defined exactly once');
+  assert.equal(names.filter((n) => n === 'claimNext').length, 1, 'claimNext defined exactly once');
 });
 
-test('claimBatch: a prompt-phase claim takes only needs_prompt jobs, and never one twice', { skip }, async (t) => {
+test('claimNext: a prompt-phase claim takes only needs_prompt jobs, and never one twice', { skip }, async (t) => {
   const pool = new Pool({ connectionString: url });
   const tag = `claimphase-${process.pid}-${Date.now()}`;
   t.after(async () => {
@@ -41,12 +41,12 @@ test('claimBatch: a prompt-phase claim takes only needs_prompt jobs, and never o
       assert.equal(needy.needs_prompt, true);
       assert.equal(ready.needs_prompt, false);
 
-      const first = await q.claimBatch(pool, 5, { phase: 'prompt' });
-      assert.deepEqual(first.map((j) => String(j.id)), [String(needy.id)], 'prompt claim: only the needs_prompt job');
-      const again = await q.claimBatch(pool, 5, { phase: 'prompt' });
-      assert.deepEqual(again, [], 'a claimed job is not claimed again (no infinite re-claim)');
-      const audio = await q.claimBatch(pool, 5, { phase: 'audio' });
-      assert.deepEqual(audio.map((j) => String(j.id)), [String(ready.id)], 'audio claim: only the ready job');
+      const first = await q.claimNext(pool, { phase: 'prompt' });
+      assert.deepEqual(String(first.id), String(needy.id), 'prompt claim: only the needs_prompt job');
+      const again = await q.claimNext(pool, { phase: 'prompt' });
+      assert.equal(again, null, 'a claimed job is not claimed again (no infinite re-claim)');
+      const audio = await q.claimNext(pool, { phase: 'audio' });
+      assert.deepEqual(String(audio.id), String(ready.id), 'audio claim: only the ready job');
     });
   });
 });

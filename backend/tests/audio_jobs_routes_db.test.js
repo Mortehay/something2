@@ -4,11 +4,7 @@
 // audio slice 2): POST/GET /api/audio/admin/jobs, dispatch, stop,
 // retry-failed and clear. Every route-started drain runs with whatever
 // audioDispatcher.__setDeps() last set (Task 3's test seam), so this file
-// never reaches the real GPU box for generation -- only resolveAudioProvider
-// stays real (a genuine DB lookup against a provider row this file creates
-// and owns), which is what lets the 503/no_provider preflight and a
-// route-started drain both resolve without touching anything else's
-// "active" provider.
+// never reaches Forge Assets.
 require('./helpers/auth.js');
 const test = require('node:test');
 const assert = require('node:assert');
@@ -23,6 +19,8 @@ const { promptPhaseStub } = require('./helpers/audioPromptPhaseStub.js');
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'no TEST_DATABASE_URL -- refusing to mutate a real database' : false;
+
+const drainStub = { ...promptPhaseStub, ready: () => true };
 
 async function makeUser(pool, role, tag) {
   const username = `audio-jobs-${role}-${tag}-${Math.random().toString(36).slice(2)}`;
@@ -73,7 +71,7 @@ test('audio job routes', { skip }, async (t) => {
   const worldName = `audio-jobs-${tag}`;
   const worldName2 = `audio-jobs2-${tag}`;
   const ghostWorld = `audio-jobs-ghost-${tag}`;
-  const made = { users: [], providers: [], worlds: [] };
+  const made = { users: [], worlds: [] };
 
   t.after(async () => {
     audioDispatcher.stopDrain();
@@ -83,7 +81,6 @@ test('audio job routes', { skip }, async (t) => {
       await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`audio-jobs%${tag}%`]);
       await pool.query('DELETE FROM audio_jobs WHERE subject_key LIKE $1', [`foreign-sentinel-%${tag}`]);
       if (made.worlds.length) await pool.query('DELETE FROM worlds WHERE id = ANY($1)', [made.worlds]);
-      if (made.providers.length) await pool.query('DELETE FROM ai_providers WHERE id = ANY($1)', [made.providers]);
       if (made.users.length) await pool.query('DELETE FROM users WHERE id = ANY($1)', [made.users]);
     } finally { await pool.end(); }
   });
@@ -94,12 +91,6 @@ test('audio job routes', { skip }, async (t) => {
   made.worlds.push(w1);
   const w2 = (await pool.query('INSERT INTO worlds (name, seed) VALUES ($1, 2) RETURNING id', [worldName2])).rows[0].id;
   made.worlds.push(w2);
-  const providerId = (await pool.query(
-    `INSERT INTO ai_providers (name, base_url, request_template, modality, auth_token)
-     VALUES ($1, 'http://127.0.0.1:1', '{}'::jsonb, 'audio', 'sk_jobs_test') RETURNING id`,
-    [`audio-jobs-provider-${tag}`],
-  )).rows[0].id;
-  made.providers.push(providerId);
 
   await withAdvisoryLock(pool, AUDIO_JOBS_LOCK_KEY, async () => {
     // Park any foreign queued rows (another file's leftovers) for the
@@ -180,100 +171,41 @@ test('audio job routes', { skip }, async (t) => {
         assert.equal(res.body.rejected.length, 0);
       });
 
-      // Game audio slice 3, Task 4: sfx slots are queued (the slice-2
-      // "sfx batches arrive in slice 3" refusal is gone), an upload-only slot
-      // (no cue on the box) is rejected, and the optional per-item engine
-      // picks the drain group. attack_type is a fixed catalog (melee/ranged/
-      // magic) needing no row of its own; the jobs made here are deleted by
-      // id straight after. attack_type/ranged/use now HAS a cue ('shoot',
-      // SOMET-627) and queues like any other sfx slot; 'Ignis, the Magma
-      // Colossus' presence (a boss-only slot with no cue at all, a real
-      // seeded row shared with audio_boss_slots_db.test.js) stands in as the
-      // still-upload-only example instead.
-      await t.test('enqueue: sfx slots queue by engine; an upload-only slot and a bad engine are rejected', async () => {
-        const res = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
-          items: [
-            { subject_kind: 'attack_type', subject_key: 'melee', slot: 'use', engine: 'retro' },
-            { subject_kind: 'attack_type', subject_key: 'magic', slot: 'hit' },
-            { subject_kind: 'attack_type', subject_key: 'ranged', slot: 'use' },
-            { subject_kind: 'attack_type', subject_key: 'ranged', slot: 'hit', engine: 'lofi' },
-            { subject_kind: 'creature', subject_key: 'Ignis, the Magma Colossus', slot: 'presence' },
-          ],
-        });
+      // attack_type is a fixed catalog (melee/ranged/magic) with no rows of its own;
+      // the jobs made here are deleted by id straight after.
+      await t.test('enqueue: every sfx slot with an action queues, boss slots included', async () => {
+        const items = [['attack_type', 'melee', 'use'], ['attack_type', 'ranged', 'use'], ['creature', 'Ignis, the Magma Colossus', 'presence']]
+          .map(([subject_kind, subject_key, slot]) => ({ subject_kind, subject_key, slot }));
+        const res = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({ items });
         try {
           assert.equal(res.status, 201, JSON.stringify(res.body));
-          const byKey = Object.fromEntries(res.body.queued.map((j) => [`${j.subject_key}/${j.slot}`, j]));
-          // Strict: no other test file enqueues attack_type jobs, and this
-          // body holds AUDIO_JOBS_LOCK_KEY.
-          assert.deepEqual(Object.keys(byKey).sort(), ['magic/hit', 'melee/use', 'ranged/use'], JSON.stringify(res.body));
-          assert.deepEqual(
-            [byKey['melee/use'].clip_kind, byKey['melee/use'].drain_group, byKey['melee/use'].engine],
-            ['sfx', 'sfx_retro', 'retro'],
-          );
-          assert.deepEqual(
-            [byKey['magic/hit'].drain_group, byKey['magic/hit'].engine],
-            ['sfx_realistic', 'realistic'], 'no engine -> realistic',
-          );
-          assert.deepEqual(
-            [byKey['ranged/use'].clip_kind, byKey['ranged/use'].drain_group, byKey['ranged/use'].engine],
-            ['sfx', 'sfx_realistic', 'realistic'], 'SOMET-627: ranged/use now queues like any other sfx slot',
-          );
-          assert.deepEqual(res.body.rejected.map((r) => [r.item.subject_key, r.item.slot, r.error]), [
-            ['ranged', 'hit', "engine must be 'realistic' or 'retro'"],
-            ['Ignis, the Magma Colossus', 'presence', 'upload only: no cue on the provider'],
-          ]);
+          assert.deepEqual(res.body.rejected, []);
+          assert.deepEqual(res.body.queued.map((j) => [j.subject_key, j.slot, j.clip_kind, j.drain_group]).sort(),
+            items.map((it) => [it.subject_key, it.slot, 'sfx', 'sfx']).sort());
         } finally {
           const ids = (res.body.queued || []).map((j) => j.id);
           if (ids.length) await pool.query('DELETE FROM audio_jobs WHERE id = ANY($1)', [ids]);
         }
       });
 
-      // A cue mapped in the registry but not offered by the provider (the box
-      // had no 'shoot' when SOMET-627 mapped ranged/use to it) can only fail,
-      // so it is refused at enqueue -- while a provider that lists no cues at
-      // all (never refreshed) refuses nothing, as the test above relies on.
-      await t.test('enqueue: a cue the pinned provider does not offer is refused as upload only', async () => {
-        await pool.query(`UPDATE ai_providers SET models_cache = '["cue:slash", "cue:hit"]'::jsonb WHERE id = $1`, [providerId]);
-        let res;
-        try {
-          res = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
-            provider_id: providerId,
-            start: false,
-            items: [
-              { subject_kind: 'attack_type', subject_key: 'melee', slot: 'use' },
-              { subject_kind: 'attack_type', subject_key: 'ranged', slot: 'use' },
-            ],
-          });
-          assert.equal(res.status, 201, JSON.stringify(res.body));
-          assert.deepEqual(res.body.queued.map((j) => `${j.subject_key}/${j.slot}`), ['melee/use']);
-          assert.deepEqual(res.body.rejected.map((r) => [r.item.subject_key, r.error]), [
-            ['ranged', "upload only: the provider has no cue 'shoot' registered"],
-          ]);
-        } finally {
-          await pool.query(`UPDATE ai_providers SET models_cache = '[]'::jsonb WHERE id = $1`, [providerId]);
-          const ids = ((res && res.body.queued) || []).map((j) => j.id);
-          if (ids.length) await pool.query('DELETE FROM audio_jobs WHERE id = ANY($1)', [ids]);
-        }
-      });
-
-      await t.test('a provider_id that does not resolve to an active audio provider is a 400', async () => {
+      await t.test('without Forge Assets: start queues the job but says why nothing runs; dispatch is a 503', async () => {
+        audioDispatcher.__resetRun();
+        audioDispatcher.__setDeps({ ...drainStub, ready: () => false });
         const res = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
-          items: [{ subject_kind: 'world', subject_key: worldName, slot: 'ambience' }],
-          provider_id: 999999999,
+          items: [{ subject_kind: 'attack_type', subject_key: 'melee', slot: 'use' }], start: true,
         });
-        assert.equal(res.status, 400, JSON.stringify(res.body));
-        const row = await pool.query(
-          "SELECT 1 FROM audio_jobs WHERE subject_key = $1 AND slot = 'ambience'", [worldName],
-        );
-        assert.equal(row.rowCount, 0, 'a bad provider_id must not enqueue anything');
+        assert.deepEqual([res.status, res.body.queued.length, res.body.started, res.body.reason], [201, 1, false, 'not_configured']);
+        const dispatch = await request(app).post('/api/audio/admin/jobs/dispatch').set('Authorization', bearer(admin)).send({});
+        assert.equal(dispatch.status, 503);
+        assert.match(dispatch.body.error, /Forge Assets is not set up/);
+        await pool.query('DELETE FROM audio_jobs WHERE id = $1', [res.body.queued[0].id]);
       });
 
       await t.test('start:true drains the queue and the job finishes done', async () => {
         audioDispatcher.__resetRun();
-        audioDispatcher.__setDeps({ ...promptPhaseStub, generateForSlot: async () => ({ ok: true, clip: { id: null } }) });
+        audioDispatcher.__setDeps({ ...drainStub, generateForSlot: async () => ({ ok: true, clip: { id: null } }) });
         const res = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
           items: [{ subject_kind: 'world', subject_key: worldName, slot: 'ambience' }],
-          provider_id: providerId,
           start: true,
         });
         assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -288,13 +220,9 @@ test('audio job routes', { skip }, async (t) => {
 
       // SOMET-592 defect 2: the slot card's own Generate/Write click sends
       // `scoped: true`, and the drain it starts must never claim a
-      // DIFFERENT, already-queued job that sits in the same packed sfx
-      // group (sfx_realistic claims up to AUDIO_SFX_PACK_SIZE rows in one
-      // call) -- the exact reported harm. `melee`/`use` is queued first,
-      // unstarted, standing in for "someone else's already-queued job";
-      // the scoped request is for `magic`/`hit`, a different subject in
-      // the very same drain_group.
-      await t.test('a scoped Generate (scoped:true) never sweeps a different, already-queued job in the same sfx pack group', async () => {
+      // DIFFERENT, already-queued job. `melee`/`use` is queued first, unstarted;
+      // the scoped request is for `magic`/`hit`.
+      await t.test('a scoped Generate (scoped:true) never sweeps a different, already-queued job', async () => {
         audioDispatcher.__resetRun();
         const other = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
           items: [{ subject_kind: 'attack_type', subject_key: 'melee', slot: 'use' }],
@@ -303,18 +231,11 @@ test('audio job routes', { skip }, async (t) => {
         assert.equal(other.body.queued.length, 1, JSON.stringify(other.body));
 
         audioDispatcher.__setDeps({
-          ...promptPhaseStub,
+          ...drainStub,
           generateForSlot: async () => ({ ok: true, clip: { id: null } }),
-          // The real sfxRequestFor/box path is exercised elsewhere
-          // (audio_dispatcher_db.test.js); this is purely about WHICH rows
-          // a scoped claim picks, so every item sent is reported done.
-          generateSfxPackForJobs: async (db, p, jobs) => ({
-            refused: [], results: jobs.map((job) => ({ job, result: { ok: true, clip: { id: null } } })),
-          }),
         });
         const mine = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
           items: [{ subject_kind: 'attack_type', subject_key: 'magic', slot: 'hit' }],
-          provider_id: providerId,
           start: true,
           scoped: true,
         });
@@ -342,16 +263,11 @@ test('audio job routes', { skip }, async (t) => {
         let release;
         const gate = new Promise((resolve) => { release = resolve; });
         audioDispatcher.__setDeps({
-          ...promptPhaseStub,
-          generateForSlot: async () => ({ ok: true, clip: { id: null } }),
-          generateSfxPackForJobs: async (db, p, jobs) => {
-            await gate;
-            return { refused: [], results: jobs.map((job) => ({ job, result: { ok: true, clip: { id: null } } })) };
-          },
+          ...drainStub,
+          generateForSlot: async () => { await gate; return { ok: true, clip: { id: null } }; },
         });
         const first = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
           items: [{ subject_kind: 'attack_type', subject_key: 'magic', slot: 'use' }],
-          provider_id: providerId,
           start: true,
           scoped: true,
         });
@@ -361,7 +277,6 @@ test('audio job routes', { skip }, async (t) => {
 
         const second = await request(app).post('/api/audio/admin/jobs').set('Authorization', bearer(admin)).send({
           items: [{ subject_kind: 'attack_type', subject_key: 'melee', slot: 'hit' }],
-          provider_id: providerId,
           start: true,
           scoped: true,
         });
@@ -380,11 +295,8 @@ test('audio job routes', { skip }, async (t) => {
         // Recovery: an ordinary unscoped Start (what the dispatch button
         // sends) reaches EVERY queued job, the stranded one included.
         audioDispatcher.__setDeps({
-          ...promptPhaseStub,
+          ...drainStub,
           generateForSlot: async () => ({ ok: true, clip: { id: null } }),
-          generateSfxPackForJobs: async (db, p, jobs) => ({
-            refused: [], results: jobs.map((job) => ({ job, result: { ok: true, clip: { id: null } } })),
-          }),
         });
         const dispatch = await request(app).post('/api/audio/admin/jobs/dispatch').set('Authorization', bearer(admin)).send({});
         assert.equal(dispatch.status, 202, JSON.stringify(dispatch.body));
@@ -401,8 +313,8 @@ test('audio job routes', { skip }, async (t) => {
         let release;
         const gate = new Promise((resolve) => { release = resolve; });
         audioDispatcher.__setDeps({
-          ...promptPhaseStub,
-          generateForSlot: async (db, provider, spec) => {
+          ...drainStub,
+          generateForSlot: async (db, spec) => {
             if (spec.subjectKey === worldName2 && spec.slot === 'music') await gate;
             return { ok: true, clip: { id: null } };
           },
@@ -412,7 +324,6 @@ test('audio job routes', { skip }, async (t) => {
             { subject_kind: 'world', subject_key: worldName2, slot: 'music' },
             { subject_kind: 'world', subject_key: worldName2, slot: 'ambience' },
           ],
-          provider_id: providerId,
           start: true,
         });
         assert.equal(enq.status, 201, JSON.stringify(enq.body));
@@ -518,9 +429,9 @@ test('audio job routes', { skip }, async (t) => {
       });
       // The slot card's Generate and Write with model go through the queue,
       // so an item carries what their synchronous calls sent: sfx variants,
-      // music/ambience slots, the writer's hint, and a seed. Each is checked
+      // the writer's hint, and a seed. Each is checked
       // per item; a bad one rejects only that item.
-      await t.test('enqueue: variants, slots, hint and seed are validated per item and stored', async () => {
+      await t.test('enqueue: variants, hint and seed are validated per item and stored', async () => {
         const w4 = `audio-jobs4-${tag}`;
         made.worlds.push((await pool.query('INSERT INTO worlds (name, seed) VALUES ($1, 4) RETURNING id', [w4])).rows[0].id);
         const long = 'x'.repeat(300);
@@ -529,11 +440,10 @@ test('audio job routes', { skip }, async (t) => {
             { subject_kind: 'attack_type', subject_key: 'magic', slot: 'hit', variants: 5, hint: '  a crackling bolt  ' },
             { subject_kind: 'attack_type', subject_key: 'melee', slot: 'use', variants: 6 },
             { subject_kind: 'attack_type', subject_key: 'melee', slot: 'hit', variants: 2.5 },
-            { subject_kind: 'attack_type', subject_key: 'ranged', slot: 'hit', slots: { mood: 'calm' } },
-            { subject_kind: 'world', subject_key: w4, slot: 'music', slots: { mood: 'calm' }, hint: '', seed: 42 },
+            { subject_kind: 'world', subject_key: w4, slot: 'music', hint: '', seed: 42 },
             { subject_kind: 'world', subject_key: w4, slot: 'ambience', hint: long },
             { subject_kind: 'world', subject_key: worldName, slot: 'music', variants: 3 },
-            { subject_kind: 'world', subject_key: worldName2, slot: 'music', slots: ['calm'] },
+            { subject_kind: 'world', subject_key: worldName2, slot: 'music', seed: -1 },
             { subject_kind: 'world', subject_key: worldName2, slot: 'ambience', hint: 7 },
             { subject_kind: 'world', subject_key: worldName, slot: 'ambience', seed: 'x' },
           ],
@@ -541,20 +451,19 @@ test('audio job routes', { skip }, async (t) => {
         try {
           assert.equal(res.status, 201, JSON.stringify(res.body));
           const by = Object.fromEntries(res.body.queued.map((j) => [`${j.subject_key}/${j.slot}`,
-            [j.variants, j.slots, j.hint, j.seed == null ? null : Number(j.seed)]]));
+            [j.variants, j.hint, j.seed == null ? null : Number(j.seed)]]));
           assert.deepEqual(by, {
-            'magic/hit': [5, null, 'a crackling bolt', null],
-            [`${w4}/music`]: [null, { mood: 'calm' }, null, 42],
-            [`${w4}/ambience`]: [null, null, 'x'.repeat(200), null],
+            'magic/hit': [5, 'a crackling bolt', null],
+            [`${w4}/music`]: [null, null, 42],
+            [`${w4}/ambience`]: [null, 'x'.repeat(200), null],
           });
           assert.deepEqual(res.body.rejected.map((r) => [r.item.subject_key, r.item.slot, r.error]), [
             ['melee', 'use', 'variants must be an integer 1-5'],
             ['melee', 'hit', 'variants must be an integer 1-5'],
-            ['ranged', 'hit', 'slots are for music and ambience only'],
             [worldName, 'music', 'variants are for sfx only'],
-            [worldName2, 'music', 'slots must be an object'],
+            [worldName2, 'music', 'seed must be a whole number, 0 or more'],
             [worldName2, 'ambience', 'hint must be a string'],
-            [worldName, 'ambience', 'seed must be an integer'],
+            [worldName, 'ambience', 'seed must be a whole number, 0 or more'],
           ]);
         } finally {
           const ids = (res.body.queued || []).map((j) => j.id);

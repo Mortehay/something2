@@ -26,8 +26,8 @@ describe('slotJobText', () => {
     expect(text).toContain('box unreachable');
   });
 
-  it('a queued job after a no_provider or error stop carries the reason too', () => {
-    expect(slotJobText(queued, { running: false, stopped_reason: 'no_provider', error: 'none active' }))
+  it('a queued job after a not_configured or error stop carries the reason too', () => {
+    expect(slotJobText(queued, { running: false, stopped_reason: 'not_configured', error: 'none active' }))
       .toMatch(/drain stopped.*none active/i);
     expect(slotJobText(queued, { running: false, stopped_reason: 'error', error: 'db down' }))
       .toMatch(/drain stopped.*db down/i);
