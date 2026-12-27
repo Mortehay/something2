@@ -43,9 +43,9 @@ describe('visibleSections', () => {
     expect(items.every((i) => !i.adminType)).toBe(true);
   });
 
-  it('shows an admin the two player screens plus all twenty-one admin screens', () => {
+  it('shows an admin the two player screens plus all twenty-three admin screens', () => {
     const items = allItems(visibleSections(true));
-    expect(items).toHaveLength(24);
+    expect(items).toHaveLength(25);
     expect(items.map((i) => i.path)).toEqual([
       '/game', '/game/map', '/game/tiles', '/game/entities', '/game/items',
       '/game/maps', '/game/biomes', '/game/creature-behaviors', '/game/vfx', '/game/auras', '/game/buffs', '/game/world-map',
@@ -67,7 +67,7 @@ describe('visibleSections', () => {
       '/game/sprites',
       // SOMET-590 game audio slice 1: the Audio tab, directly below Art
       // Generation for the same reason -- both are "how content gets made".
-      '/game/audio',
+      '/game/forge-assets', '/game/audio',
       // SOMET-718: the Orange Pi tab, directly above Seed / Export.
       '/game/board',
       // Email accounts: invite-request review, right after the board tab.

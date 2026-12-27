@@ -205,6 +205,9 @@ const buffVisualsRoutes = require('./api/buffVisualsRoutes.js');
 const statusVisualsRoutes = require('./api/statusVisualsRoutes.js');
 const seedExportRoutes = require('./api/seedExportRoutes.js');
 const tunnelRoutes = require('./api/tunnelRoutes.js');
+const forgeRoutes = require('./api/forgeRoutes.js');
+const forgeClient = require('./services/forgeClient.js').fromEnv();
+const { createForgeJobs } = require('./services/forgeJobs.js');
 const imageVariantRoutes = require('./api/imageVariantRoutes.js');
 // requestAutoShrink() never throws and is a no-op until boot starts the timer.
 const { requestAutoShrink, startAutoShrinkTimer, stopAutoShrinkTimer } = require('./services/imageAutoShrink.js');
@@ -654,6 +657,8 @@ app.use('/api/seed-export', seedExportRoutes(guardPool, { processStartedAt: PROC
 // Tunnels tab (dev PC only): 404 unless TUNNEL_TAB_ENABLED=true.
 app.use('/api/admin/tunnels', tunnelRoutes(guardPool));
 app.use('/api/admin/images', imageVariantRoutes(guardPool));
+const forgeJobs = createForgeJobs({ pool: guardPool, client: forgeClient });
+app.use('/api/admin/forge', forgeRoutes(guardPool, { client: forgeClient, jobs: forgeJobs }));
 // SOMET-718. Dev-only: the board's own backend never sets BOARD_TAB_ENABLED.
 mountBoardRoutes(app, guardPool, process.env);
 app.use('/api/creature-skills', creatureSkillsRoutes(guardPool));
@@ -6150,6 +6155,8 @@ if (require.main === module) {
     console.log('Authority WS attached at /authority');
     // Image shrink: web copies for new/regenerated art (setting image_auto_shrink).
     startAutoShrinkTimer(pool, assetStore);
+    // Open forge-assets jobs carry on after a restart.
+    forgeJobs.start();
     // Tunnels tab (developer PC only; compose/develop sets the flag). Records tunnel sessions,
     // players and problems; it never starts or stops a tunnel.
     const stopTunnelRecorder = process.env.TUNNEL_TAB_ENABLED === 'true' ? startTunnelRecorder(pool) : null;
@@ -6163,6 +6170,7 @@ if (require.main === module) {
       // flight gets up to 2 s to finish before the pool ends (a cut-off tick just rolls back).
       drain: async () => {
         stopAutoShrinkTimer();
+        forgeJobs.stop();
         const recorderStopped = stopTunnelRecorder
           ? Promise.race([stopTunnelRecorder().catch(() => {}), new Promise((r) => { setTimeout(r, 2000).unref(); })])
           : null;

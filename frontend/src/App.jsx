@@ -29,6 +29,7 @@ import BoardAdmin from "./games/something2/BoardAdmin";
 import InviteRequestsAdmin from "./games/something2/InviteRequestsAdmin";
 import TunnelsAdmin from "./games/something2/TunnelsAdmin";
 import ImagesAdmin from "./games/something2/ImagesAdmin";
+import ForgeAssetsAdmin from "./games/something2/ForgeAssetsAdmin";
 import SettingsAdmin from "./games/something2/SettingsAdmin";
 // Explicit extension on purpose: playerWorldMap.js sits next to PlayerWorldMap.jsx, and on a
 // case-insensitive filesystem (Windows) an extension-less import resolved to the .js file, so
@@ -102,6 +103,7 @@ function App() {
                       <Route path="tunnels" element={<TunnelsAdmin />} />
                       <Route path="images" element={<ImagesAdmin />} />
                       <Route path="seed-export" element={<SeedExportAdmin />} />
+                      <Route path="forge-assets" element={<ForgeAssetsAdmin />} />
                       <Route path="settings" element={<SettingsAdmin />} />
                     </Route>
                   </Route>

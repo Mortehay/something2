@@ -2,7 +2,7 @@ import {
   HiOutlinePuzzlePiece, HiOutlineWrenchScrewdriver, HiOutlineBeaker,
   HiOutlineCube, HiOutlineMap, HiOutlineGlobeAlt, HiOutlineShare, HiOutlineBolt, HiOutlineSparkles,
   HiOutlineCpuChip, HiOutlineChartBar, HiOutlineGlobeAmericas, HiOutlinePhoto, HiOutlineRectangleGroup,
-  HiOutlineSpeakerWave, HiOutlineArrowsRightLeft, HiOutlineServer, HiOutlineEnvelope,
+  HiOutlineSpeakerWave, HiOutlineArrowsRightLeft, HiOutlineServer, HiOutlineEnvelope, HiOutlinePaintBrush,
 } from "react-icons/hi2";
 
 // One source of truth for the sidebar: label, route, icon and the admin colour
@@ -65,6 +65,8 @@ export const NAV_SECTIONS = [
       // are about how art gets made rather than about one catalogue.
       { id: 'art', label: 'Art Generation', path: '/game/art', Icon: HiOutlinePhoto },
       { id: 'sprites', label: 'Sprite Generation', path: '/game/sprites', Icon: HiOutlineSparkles },
+      // The service that makes the art and sound, and the concept (style) this game asks it for.
+      { id: 'forge-assets', label: 'Forge Assets', path: '/game/forge-assets', Icon: HiOutlinePaintBrush },
       // SOMET-590 game audio slice 1: the Audio tab -- worlds/biomes today,
       // more subject kinds in later slices. Directly below Art Generation for
       // the same reason that one sits where it does: both are about how

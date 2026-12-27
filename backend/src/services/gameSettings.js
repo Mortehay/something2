@@ -22,6 +22,8 @@ const DEFAULTS = Object.freeze({
   amber_after_ready_seconds: 10,
   // Images tab: prepare a web copy of new/regenerated art automatically.
   image_auto_shrink: true,
+  // Forge Assets: the concept (rendering style) sent with every request.
+  forge_concept: 'retro-pixel',
   rarity_weights: [
     { item_level: 1, white: 90, blue: 9, yellow: 1, foxy: 0 },
     { item_level: 50, white: 70, blue: 21, yellow: 8, foxy: 1 },
@@ -69,6 +71,10 @@ function assertValid(key, value) {
   }
   if (key === 'image_auto_shrink' && typeof value !== 'boolean') {
     throw bad('image_auto_shrink must be true or false');
+  }
+  if (key === 'forge_concept'
+    && !(typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value))) {
+    throw bad('forge_concept must be a concept id, like retro-pixel');
   }
   if (key === 'rarity_weights') {
     if (!Array.isArray(value) || value.length === 0) {
