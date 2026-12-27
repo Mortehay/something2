@@ -39,7 +39,7 @@ project); a period in which no tab can generate; sending a review the owner did 
 
 - **Address and token** come from `FORGE_ASSETS_URL` and `FORGE_ASSETS_TOKEN` in the backend
   environment. They are never stored in the database, exported, logged or returned by the API.
-- **Concept:** game setting `forge_concept` (default `retro-pixel`), sent on every request. The
+- **Concept:** game setting `forge_concept` (default `gothic-horror-in-colour`, our own style, chosen by the owner on 2026-12-27), sent on every request. The
   service's own active concept is never relied on.
 - **Names** start with `s2-`, because the library is shared.
 - **Jobs are stored** in `forge_jobs` before they are sent. After a restart, open jobs carry on;

@@ -22,7 +22,7 @@ let player;
 function fakeForge() {
   const f = {
     configured: true, sent: [], jobs: new Map(), assets: [], down: null, loseAnswer: false, refuse: null,
-    concepts: [{ id: 'retro-pixel', title: 'Retro', preset: true }, { id: 'anime', title: 'Anime', preset: true }],
+    concepts: [{ id: 'gothic-horror-in-colour', title: 'Gothic', preset: false }, { id: 'anime', title: 'Anime', preset: true }],
     count: (tool) => f.sent.filter((s) => s.tool === tool).length,
     async call(tool, args) {
       if (f.down) throw new ForgeError(f.down, 'service problem');
@@ -221,7 +221,7 @@ needDb('choosing a concept checks it exists, then saves it', async () => {
   const as = appWith(forge, jobs).as(admin);
   await as('put', '/concept', { concept: 'nope' }).expect(400);
   await as('put', '/concept', {}).expect(400);
-  assert.strictEqual((await as('get', '/concepts').expect(200)).body.chosen, 'retro-pixel');
+  assert.strictEqual((await as('get', '/concepts').expect(200)).body.chosen, 'gothic-horror-in-colour');
   await as('put', '/concept', { concept: 'anime' }).expect(200, { chosen: 'anime' });
   forge.concepts = forge.concepts.filter((c) => c.id !== 'anime');
   const { body } = await as('get', '/concepts').expect(200);

@@ -30,7 +30,7 @@ test('DEFAULTS carries exactly the keys the designs specify, with the specified 
   assert.strictEqual(DEFAULTS.amber_max_seconds, 30);
   assert.strictEqual(DEFAULTS.amber_after_ready_seconds, 10);
   assert.strictEqual(DEFAULTS.image_auto_shrink, true);
-  assert.strictEqual(DEFAULTS.forge_concept, 'retro-pixel');
+  assert.strictEqual(DEFAULTS.forge_concept, 'gothic-horror-in-colour');
   assert.deepStrictEqual(DEFAULTS.rarity_weights, [
     { item_level: 1, white: 90, blue: 9, yellow: 1, foxy: 0 },
     { item_level: 50, white: 70, blue: 21, yellow: 8, foxy: 1 },
