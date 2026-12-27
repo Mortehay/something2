@@ -59,6 +59,24 @@ project); a period in which no tab can generate; sending a review the owner did 
 | World-spec generator on the GPU box | The local generator only. The box's list, edit and delete go |
 | Body type found by an LLM | Set by hand |
 
+## Additions to forge-assets (approved by the owner on 2026-12-27)
+
+Requested from the session that maintains the service. Optional arguments; existing callers see no change.
+
+- **Build:** `clientRef` (same ref returns the same job); `prefix`, `limit`, `offset` on lists; `label` on
+  `do-something`; actions `idle`, `damage`, `death`; `text_generate` with a JSON schema.
+- **Trial first:** quadruped, blob and many-legged bodies; seamless tiles.
+- **Not approved:** animated effects.
+
+Where these arrive and work, they replace the matching row under "Accepted losses": idle, damage and
+death become real animations, and body types can be found by `text_generate`.
+
+**Approvals:** the owner agreed that our backend may call `sprite_review` when they click Approve. It covers
+only the exact version clicked, never automatic or in bulk. `asset_review` is not covered.
+
+Sprite steps add no concept text: the look comes from the source picture, so that picture must be made
+with this game's concept.
+
 ## Steps
 
 1. Connection, stored jobs, Forge Assets tab.
