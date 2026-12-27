@@ -222,24 +222,6 @@ export function createUrlEcho() {
   };
 }
 
-// Why Start batch cannot run, or null when it can. A LOCAL batch is drawn by
-// the sprite-gen service and needs no remote provider (SOMET-535); a connector
-// batch needs a chosen one or an active one.
-export function startBatchBlocker({ backend, providerId, activeProvider }) {
-  if (backend === 'local') return null;
-  if (providerId || activeProvider) return null;
-  return 'Choose a provider, or set an active one in AI Providers';
-}
-
-// The POST /api/art-jobs/dispatch body. Under Local it carries NO
-// provider_id: the server starts a provider-less batch only when every queued
-// job is local, and a provider left in the hidden select must not turn a
-// Local start into a remote batch (SOMET-535).
-export function startBatchBody({ backend, providerId, activeProvider }) {
-  if (backend === 'local') return { concurrency: 1 };
-  return { provider_id: providerId ? Number(providerId) : activeProvider?.id, concurrency: 1 };
-}
-
 // The Error useStartArtBatch throws for a refused POST /dispatch. A 409 is an
 // admin clicking twice, or two admins at once: the batch IS running, so it is
 // tagged rather than reported (SOMET-535 rework 4). 400 is usually the

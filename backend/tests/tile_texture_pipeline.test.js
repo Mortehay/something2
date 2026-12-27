@@ -66,19 +66,11 @@ test('cave_wall DOES take a biome context, unlike the stamped structural tiles',
 });
 
 test('parseArgs reads the flags the Makefile passes', () => {
-  const a = parseArgs(['--provider', 'desktop gpu', '--force', '--only', 'grass, sand', '--no-pin']);
-  assert.equal(a.provider, 'desktop gpu');
+  const a = parseArgs(['--force', '--only', 'grass, sand']);
   assert.equal(a.force, true);
-  assert.equal(a.pin, false);
   assert.deepEqual(a.only, ['grass', 'sand']);   // whitespace trimmed
   assert.equal(a.dryRun, false);
-});
-
-test('parseArgs defaults to pinning and to no provider', () => {
-  const a = parseArgs([]);
-  assert.equal(a.pin, true, 'pinning is the default -- --no-pin opts out');
-  assert.equal(a.provider, null, 'no provider means "use the active one"');
-  assert.equal(a.force, false);
+  assert.equal(parseArgs([]).force, false);
 });
 
 test('seededKey is stable and namespaced away from job-scoped keys', () => {

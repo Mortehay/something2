@@ -1,12 +1,11 @@
 // Covers the bulk "Regenerate all tiles / all entities" run: what it plans,
 // what it refuses, how it stops, and the two properties this feature must
-// never lose -- that it cannot touch sprites, and that it cannot quietly
-// generate through the local stub when the admin asked for the AI provider.
+// never lose -- that it cannot touch sprites, and that a picture that failed
+// is never linked to the catalog.
 const test = require('node:test');
 const assert = require('node:assert');
 
 const bulk = require('../src/services/bulkImageRegeneration');
-const remoteImageProvider = require('../src/services/remoteImageProvider');
 
 // A pool that answers the two catalog SELECTs from fixtures and records every
 // write, so a test can assert on the SQL a run actually issued.
@@ -27,15 +26,21 @@ function stubPool({ tiles = [], entities = [] } = {}) {
 }
 
 const tileRow = (over = {}) => ({
-  id: 1, name: 'grass', prompt: 'green grass', art_biome: null,
-  ai_provider_mode: 'provider', ai_provider_id: 4, ...over,
+  id: 1, name: 'grass', prompt: 'green grass', art_biome: null, ...over,
 });
 const entityRow = (over = {}) => ({
-  id: 10, name: 'Tree', prompt: 'a tree', render_mode: 'static',
-  ai_provider_mode: 'provider', ai_provider_id: 5, ...over,
+  id: 10, name: 'Tree', prompt: 'a tree', render_mode: 'static', ...over,
 });
 
 test.beforeEach(() => bulk.__reset());
+
+const TILE = { table: 'tile_types', kind: 'tile', id: 1, name: 'grass', basePrompt: 'green grass', biome: null };
+const TREE = { table: 'entity_types', kind: 'object', id: 10, name: 'Tree', basePrompt: 'a tree', biome: null, row: {} };
+
+function fakeImages(answer = async () => ({ image_key: 'sprites/x.png' })) {
+  const seen = [];
+  return { seen, make: async (spec) => { seen.push(spec); return answer(spec); } };
+}
 
 // --- Planning ------------------------------------------------------------
 
@@ -59,35 +64,6 @@ test('a type with no prompt falls back to its name rather than an empty prompt',
   assert.strictEqual(subject.basePrompt, 'grass');
 });
 
-test('provider resolution follows the pin, and a local pin is never redirected', () => {
-  const pinned = { row: { ai_provider_mode: 'provider', ai_provider_id: 7 } };
-  assert.strictEqual(bulk.resolveProviderId(pinned, null, 5), 7);
-
-  // No choice + no active provider = nothing to generate with. With a
-  // --provider-for-default it becomes that provider, which is what makes the
-  // 100 unpinned creature types reachable from the buttons.
-  const unpinned = { row: { ai_provider_mode: 'default', ai_provider_id: null } };
-  assert.strictEqual(bulk.resolveProviderId(unpinned, null, null), null);
-  assert.strictEqual(bulk.resolveProviderId(unpinned, null, 5), 5);
-
-  // 'local' asked for sprite-gen BY NAME. Redirecting it to a remote provider
-  // would override an explicit choice, so it stays null and is skipped.
-  const local = { row: { ai_provider_mode: 'local', ai_provider_id: null } };
-  assert.strictEqual(bulk.resolveProviderId(local, null, 5), null);
-});
-
-test('subjects with no AI provider are reported by name, not just counted', async () => {
-  const pool = stubPool({
-    entities: [entityRow(), entityRow({ id: 11, name: 'Wolf', ai_provider_mode: 'local' })],
-  });
-  const run = await bulk.startRun(pool, { kind: 'entities' }, {
-    loadProvider: async () => ({ id: 5, name: 'p', model: 'm' }),
-    regenerateSubject: async () => ({ ok: true, imageKey: 'k' }),
-  });
-  assert.deepStrictEqual(run.skipped, [{ table: 'entity_types', name: 'Wolf' }]);
-  assert.strictEqual(run.total, 1);
-});
-
 // --- Sprite safety -------------------------------------------------------
 
 test('the catalog writes touch image and render_mode only, never sprite', () => {
@@ -100,71 +76,31 @@ test('the catalog writes touch image and render_mode only, never sprite', () => 
   }
 });
 
-test('every generation asks for exactly one frame, so no sheet is ever requested', async () => {
-  const seen = [];
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async (jobId, provider, req) => { seen.push(req); };
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'k' } });
-  try {
-    const pool = stubPool();
-    await bulk.regenerateSubject(pool, {
-      table: 'tile_types', kind: 'tile', id: 1, name: 'grass',
-      basePrompt: 'green grass', biome: null,
-    }, { id: 4, name: 'p' }, { seed: 3 });
-    assert.strictEqual(seen.length, 1);
-    // frames > 1 is what makes the remote return a sprite SHEET.
-    assert.strictEqual(seen[0].frames, 1);
-    assert.strictEqual(seen[0].kind, 'tile');
-    // 3 is the BASE seed; what goes out is this subject's own seed derived
-    // from it. See the per-subject seed tests below.
-    assert.strictEqual(seen[0].seed, bulk.seedFor({ table: 'tile_types', name: 'grass' }, 3));
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
+test('a tile is asked for opaque and an entity as a cutout, each with its own seed', async () => {
+  const forgeImages = fakeImages();
+  await bulk.regenerateSubject(stubPool(), TILE, { seed: 3, forgeImages });
+  await bulk.regenerateSubject(stubPool(), TREE, { seed: 3, forgeImages });
+  const [tile, tree] = forgeImages.seen;
+  assert.deepStrictEqual([tile.args.kind, tile.args.transparent], ['background', false]);
+  assert.deepStrictEqual([tree.args.kind, tree.args.transparent], ['prop', true]);
+  // 3 is the BASE seed; what goes out is derived from it per subject.
+  assert.strictEqual(tile.args.seed, bulk.seedFor(TILE, 3));
+  assert.notStrictEqual(tile.ref, tree.ref);
 });
 
 test('a finished subject is written to the catalog with its new image key', async () => {
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async () => {};
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'sprites/x.png' } });
-  try {
-    const pool = stubPool();
-    const res = await bulk.regenerateSubject(pool, {
-      table: 'entity_types', kind: 'object', id: 10, name: 'Tree',
-      basePrompt: 'a tree', biome: null,
-    }, { id: 5, name: 'p' }, {});
-    assert.strictEqual(res.ok, true);
-    assert.strictEqual(pool.writes.length, 1);
-    assert.deepStrictEqual(pool.writes[0].params, ['sprites/x.png', 10]);
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
+  const pool = stubPool();
+  const res = await bulk.regenerateSubject(pool, TREE, { forgeImages: fakeImages() });
+  assert.strictEqual(res.ok, true);
+  assert.deepStrictEqual(pool.writes.map((w) => w.params), [['sprites/x.png', 10]]);
 });
 
-test('a job that ends without an image writes nothing to the catalog', async () => {
-  // The failure that would otherwise point a live tile at a key with no object
-  // behind it, showing every player a broken texture.
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async () => {};
-  remoteImageProvider.getJob = () => ({ status: 'error', error: 'provider answered 500' });
-  try {
-    const pool = stubPool();
-    const res = await bulk.regenerateSubject(pool, {
-      table: 'tile_types', kind: 'tile', id: 1, name: 'grass',
-      basePrompt: 'g', biome: null,
-    }, { id: 4 }, {});
-    assert.strictEqual(res.ok, false);
-    assert.match(res.error, /provider answered 500/);
-    assert.strictEqual(pool.writes.length, 0);
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
+test('a picture that failed writes nothing to the catalog', async () => {
+  const pool = stubPool();
+  const forgeImages = fakeImages(async () => { throw new Error('the background was not removed'); });
+  const res = await bulk.regenerateSubject(pool, TREE, { forgeImages });
+  assert.deepStrictEqual(res, { ok: false, error: 'the background was not removed' });
+  assert.strictEqual(pool.writes.length, 0);
 });
 
 // --- Per-subject seeds ---------------------------------------------------
@@ -189,29 +125,16 @@ test('every subject gets its own seed, stably', () => {
   }
 });
 
-test('the seed actually sent is the per-subject one, not the base', async () => {
-  const seen = [];
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async (jobId, provider, req) => { seen.push(req.seed); };
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'k' } });
-  try {
-    const pool = stubPool();
-    const grass = { table: 'tile_types', kind: 'tile', id: 1, name: 'grass', basePrompt: 'g', biome: null };
-    const rocks = { table: 'tile_types', kind: 'tile', id: 2, name: 'rocks', basePrompt: 'r', biome: null };
-    await bulk.regenerateSubject(pool, grass, { id: 4 }, { seed: 0 });
-    await bulk.regenerateSubject(pool, rocks, { id: 4 }, { seed: 0 });
-    assert.notStrictEqual(seen[0], seen[1], 'a batch must not send one seed for every subject');
-    assert.strictEqual(seen[0], bulk.seedFor(grass));
-
-    // sameSeed is the deliberate escape hatch, e.g. an A/B where the seed must
-    // be held constant. It has to still work.
-    await bulk.regenerateSubject(pool, grass, { id: 4 }, { seed: 5, sameSeed: true });
-    assert.strictEqual(seen[2], 5);
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
+test('the seed actually sent is the per-subject one, unless sameSeed asks otherwise', async () => {
+  const forgeImages = fakeImages();
+  const rocks = { ...TILE, id: 2, name: 'rocks' };
+  await bulk.regenerateSubject(stubPool(), TILE, { seed: 0, forgeImages });
+  await bulk.regenerateSubject(stubPool(), rocks, { seed: 0, forgeImages });
+  await bulk.regenerateSubject(stubPool(), TILE, { seed: 5, sameSeed: true, forgeImages });
+  const seeds = forgeImages.seen.map((s) => s.args.seed);
+  assert.notStrictEqual(seeds[0], seeds[1], 'a batch must not send one seed for every subject');
+  assert.strictEqual(seeds[0], bulk.seedFor(TILE));
+  assert.strictEqual(seeds[2], 5);
 });
 
 // --- Cutout guard --------------------------------------------------------
@@ -226,14 +149,6 @@ function pngHead(colourType) {
   return b;
 }
 
-// A store whose objects are just their headers, and a stream that emits once.
-function stubStore(colourType) {
-  const { Readable } = require('node:stream');
-  return {
-    getObjectStream: async () => Readable.from([pngHead(colourType)]),
-  };
-}
-
 test('pngHasAlpha reads the colour type, and admits when it cannot tell', () => {
   assert.strictEqual(bulk.pngHasAlpha(pngHead(6)), true, 'RGBA');
   assert.strictEqual(bulk.pngHasAlpha(pngHead(4)), true, 'grey+alpha');
@@ -244,68 +159,6 @@ test('pngHasAlpha reads the colour type, and admits when it cannot tell', () => 
   // blocks a run.
   assert.strictEqual(bulk.pngHasAlpha(Buffer.from('not a png at all')), null);
   assert.strictEqual(bulk.pngHasAlpha(null), null);
-});
-
-test('an entity image with no alpha channel is refused instead of stored', async () => {
-  // txt2img returns opaque RGB. Storing that as an entity image turns a
-  // cutout into an opaque square -- 194 of them, unattended.
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async () => {};
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'sprites/o.png' } });
-  try {
-    const pool = stubPool();
-    const res = await bulk.regenerateSubject(pool, {
-      table: 'entity_types', kind: 'object', id: 10, name: 'Tree',
-      basePrompt: 'a tree', biome: null,
-    }, { id: 5 }, { deps: { store: stubStore(2) } });
-    assert.strictEqual(res.ok, false);
-    assert.match(res.error, /no transparency/);
-    assert.strictEqual(pool.writes.length, 0, 'the catalog must not be updated');
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
-});
-
-test('an entity image WITH alpha is stored normally', async () => {
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async () => {};
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'sprites/o.png' } });
-  try {
-    const pool = stubPool();
-    const res = await bulk.regenerateSubject(pool, {
-      table: 'entity_types', kind: 'object', id: 10, name: 'Tree',
-      basePrompt: 'a tree', biome: null,
-    }, { id: 5 }, { deps: { store: stubStore(6) } });
-    assert.strictEqual(res.ok, true);
-    assert.strictEqual(pool.writes.length, 1);
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
-});
-
-test('a TILE with no alpha is stored -- a tile texture is meant to be opaque', async () => {
-  // The guard keys on kind. Applying it everywhere would fail all 50 tiles,
-  // which are correct exactly as the provider returns them.
-  const original = remoteImageProvider.runGeneration;
-  const originalGet = remoteImageProvider.getJob;
-  remoteImageProvider.runGeneration = async () => {};
-  remoteImageProvider.getJob = () => ({ status: 'done', result: { image_key: 'sprites/t.png' } });
-  try {
-    const pool = stubPool();
-    const res = await bulk.regenerateSubject(pool, {
-      table: 'tile_types', kind: 'tile', id: 1, name: 'grass',
-      basePrompt: 'grass', biome: null,
-    }, { id: 4 }, { deps: { store: stubStore(2) } });
-    assert.strictEqual(res.ok, true);
-    assert.strictEqual(pool.writes.length, 1);
-  } finally {
-    remoteImageProvider.runGeneration = original;
-    remoteImageProvider.getJob = originalGet;
-  }
 });
 
 // --- The run ------------------------------------------------------------
@@ -332,7 +185,6 @@ test('a second run is refused while one is in flight, and allowed after it ends'
   const gate = gatedSubjectRunner();
   const pool = stubPool({ tiles: [tileRow(), tileRow({ id: 2, name: 'sand' })] });
   const deps = {
-    loadProvider: async () => ({ id: 4, name: 'p', model: 'm' }),
     regenerateSubject: gate.runner,
   };
   await bulk.startRun(pool, { kind: 'tiles' }, deps);
@@ -361,7 +213,6 @@ test('cancelling stops before the next subject and leaves the finished ones alon
     tiles: [tileRow(), tileRow({ id: 2, name: 'sand' }), tileRow({ id: 3, name: 'stone' })],
   });
   await bulk.startRun(pool, { kind: 'tiles' }, {
-    loadProvider: async () => ({ id: 4, name: 'p' }),
     regenerateSubject: gate.runner,
   });
   await tick();
@@ -387,7 +238,6 @@ test('a dead provider stops the run instead of failing all 358 identically', asy
     tiles: Array.from({ length: 10 }, (_, i) => tileRow({ id: i + 1, name: `t${i}` })),
   });
   await bulk.startRun(pool, { kind: 'tiles', giveUpAfter: 3 }, {
-    loadProvider: async () => ({ id: 4, name: 'p' }),
     regenerateSubject: async () => ({ ok: false, error: 'could not reach the box' }),
   });
   // Let the driver work through its failures.
@@ -401,13 +251,10 @@ test('a dead provider stops the run instead of failing all 358 identically', asy
 });
 
 test('a run with nothing to do finishes immediately rather than hanging', async () => {
-  // What the buttons hit when no provider is configured at all: the admin gets
-  // "0 to generate, here is what was skipped" instead of a spinner.
-  const pool = stubPool({ tiles: [tileRow({ ai_provider_mode: 'local' })] });
+  const pool = stubPool();
   const run = await bulk.startRun(pool, { kind: 'tiles' }, {});
   assert.strictEqual(run.status, 'done');
   assert.strictEqual(run.total, 0);
-  assert.strictEqual(run.skipped.length, 1);
 });
 
 test('an unknown kind is refused before any work starts', async () => {
@@ -422,7 +269,6 @@ test('an unknown kind is refused before any work starts', async () => {
 test('the run view never carries the pool or the raw plan to the client', async () => {
   const pool = stubPool({ tiles: [tileRow()] });
   const run = await bulk.startRun(pool, { kind: 'tiles' }, {
-    loadProvider: async () => ({ id: 4, name: 'p' }),
     regenerateSubject: async () => ({ ok: true, imageKey: 'k' }),
   });
   assert.strictEqual(run.pool, undefined);
@@ -434,7 +280,7 @@ test('the run view never carries the pool or the raw plan to the client', async 
   assert.ok(!Object.prototype.hasOwnProperty.call(run, 'consecutiveFailures'));
   // Everything the button actually renders must survive the whitelist.
   for (const key of ['id', 'kind', 'status', 'total', 'done', 'failed',
-    'skipped', 'errors', 'current', 'error', 'started_at', 'finished_at', 'cancelling']) {
+    'errors', 'current', 'error', 'started_at', 'finished_at', 'cancelling']) {
     assert.ok(Object.prototype.hasOwnProperty.call(run, key), `missing ${key}`);
   }
 });

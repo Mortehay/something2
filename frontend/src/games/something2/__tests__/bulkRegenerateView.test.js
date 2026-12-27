@@ -4,7 +4,7 @@ import BulkRegenerateButton from '../BulkRegenerateButton.jsx';
 
 const run = (over = {}) => ({
   id: 'bulk_1', kind: 'tiles', status: 'running', total: 50, done: 10, failed: 0,
-  skipped: [], errors: [], current: { table: 'tile_types', name: 'grass' },
+  errors: [], current: { table: 'tile_types', name: 'grass' },
   error: null, cancelling: false, ...over,
 });
 
@@ -37,13 +37,11 @@ describe('runViewState', () => {
     expect(s.mode).toBe('idle');
   });
 
-  it('summarises a finished run, including what was skipped', () => {
+  it('summarises a finished run', () => {
     const s = runViewState(run({
       status: 'done', done: 48, failed: 2, current: null,
-      skipped: [{ table: 'tile_types', name: 'lava' }],
     }), 'tiles');
     expect(s).toMatchObject({ mode: 'finished', stopped: false, done: 48, failed: 2 });
-    expect(s.skipped.map(x => x.name)).toEqual(['lava']);
   });
 
   it('distinguishes a stopped run from a completed one', () => {

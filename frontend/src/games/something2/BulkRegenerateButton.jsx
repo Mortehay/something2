@@ -113,14 +113,6 @@ export default function BulkRegenerateButton({
         <Note>
           {view.stopped ? "Stopped" : "Finished"}: {view.done} done
           {view.failed > 0 ? `, ${view.failed} failed` : ""}
-          {view.skipped.length > 0
-            // Named in the title attribute rather than the line: these are the
-            // types the admin has to go and pin to a provider, and a bare
-            // count would not tell them which.
-            ? <span title={view.skipped.map(s => s.name).join(", ")}>
-              , {view.skipped.length} skipped (no AI provider)
-            </span>
-            : null}
           {view.error ? ` — ${view.error}` : ""}
         </Note>
       )}

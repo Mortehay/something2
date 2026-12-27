@@ -2,7 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert');
 const request = require('supertest');
 const { adminToken, isUserLookup, ADMIN_USER_ROW } = require('./helpers/auth.js');
-const { app, __setPool, __setSpriteGen } = require('../src/index.js');
+const { app, __setPool, __setForgeImages } = require('../src/index.js');
+
+// Stands in for forge-assets: records each request, answers with a stored job.
+function captureForge() {
+  const seen = [];
+  __setForgeImages({ start: async (spec) => { seen.push(spec); return { id: 7 }; } });
+  return seen;
+}
 
 const AUTH = ['Authorization', `Bearer ${adminToken()}`];
 
@@ -24,25 +31,22 @@ function mockPool(handlers) {
   };
 }
 
-test('POST /api/tile-jobs passes kind:tile to sprite-gen and records a queued row', async () => {
-  let sentBody = null;
-  __setSpriteGen({
-    postGenerate: async (body) => { sentBody = body; return { job_id: 'job1', recipe: { backend: 'stub', frames: 1 } }; },
-    getCapability: async () => ({ tier: 'cpu' }),
-  });
+test('POST /api/tile-jobs asks forge-assets for an opaque tile and records a queued row', async () => {
+  const seen = captureForge();
   const pool = mockPool([
-    [/INSERT INTO sprite_sets/i, (p) => ({ rows: [{ id: 1, creature: p[0], job_id: p[4], status: 'queued' }] })],
+    [/INSERT INTO sprite_sets/i, (p) => ({ rows: [{ id: 1, creature: p[0], job_id: p[2], status: 'queued' }] })],
   ]);
   __setPool(pool);
   const res = await request(app).post('/api/tile-jobs').set(...AUTH)
     .send({ tile_type: 'grass', base_prompt: 'green grass', frames: 1, seed: 0 });
   assert.equal(res.status, 201);
-  assert.equal(sentBody.kind, 'tile', 'must tell sprite-gen this is a tile job');
-  assert.equal(sentBody.creature, 'grass');
-  assert.equal(res.body.job_id, 'job1');
+  assert.equal(seen[0].ref, 'grass');
+  assert.equal(seen[0].args.kind, 'background');
+  assert.equal(seen[0].args.transparent, false, 'a tile fills its square');
+  assert.equal(res.body.job_id, 'forge_7');
   const insert = pool.calls.find((c) => /INSERT INTO sprite_sets/i.test(c.sql));
   assert.equal(insert.params[0], 'grass');
-  assert.equal(insert.params[4], 'job1');
+  assert.equal(insert.params[2], 'forge_7');
 });
 
 test('POST /api/tile-types/:id/image sets image and flips render_mode to image', async () => {

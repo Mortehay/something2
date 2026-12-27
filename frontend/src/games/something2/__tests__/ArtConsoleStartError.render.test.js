@@ -37,8 +37,8 @@ vi.mock('../useArtConsole.js', () => ({
   useWriteDescription: () => mutation(),
   useClearDescription: () => mutation(),
 }));
-vi.mock('../useAiProviders.js', () => ({
-  useAiProviders: () => ({ providers: [], activeProvider: null }),
+vi.mock('../useForgeAssets.js', () => ({
+  useForgeConcepts: () => ({ isError: false, data: { chosen: 'gothic', concepts: [{ id: 'gothic', title: 'Gothic' }] } }),
 }));
 
 const { default: ArtConsoleAdmin } = await import('../ArtConsoleAdmin.jsx');
@@ -63,6 +63,10 @@ describe('Art console shows a refused Start', () => {
 
   it('renders the console at all (anti-vacuity)', () => {
     expect(render()).toContain('Start batch');
+  });
+
+  it('says which style the pictures are drawn in', () => {
+    expect(render()).toContain('in the style “Gothic”');
   });
 
   for (const msg of [MIXED, EMPTY]) {

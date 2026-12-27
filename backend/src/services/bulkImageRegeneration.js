@@ -16,16 +16,13 @@
 // interleave two progress counters and double the queue depth. A second start
 // is refused with a reason rather than queued.
 //
-// The run lives in memory, like remoteImageProvider's job registry. A backend
+// The run lives in memory. A backend
 // restart therefore forgets an in-flight run. What it does NOT lose is the
 // work: every subject is committed to the catalog as it completes, so a
 // restart costs the progress bar, not the images.
 
-const aiProviders = require('./aiProviders');
-const remoteImageProvider = require('./remoteImageProvider');
-const { resolveGenerationTarget } = require('./generationTarget');
 const { loadBiomes } = require('./biomes');
-const { composeBiomePrompt } = require('./biomePrompt');
+const { forgeKind, objectArgs, tileArgs } = require('./forgePrompt');
 const assetStore = require('./assetStore');
 
 const KINDS = Object.freeze(['tiles', 'entities', 'both']);
@@ -45,8 +42,7 @@ async function loadSubjects(pool, { kind = 'both', includeRect = false, only = n
   const subjects = [];
   if (kind === 'tiles' || kind === 'both') {
     const { rows } = await pool.query(
-      `SELECT id, name, prompt, art_biome, ai_provider_mode, ai_provider_id
-         FROM tile_types ORDER BY id`,
+      `SELECT id, name, prompt, art_biome FROM tile_types ORDER BY id`,
     );
     for (const row of rows) {
       subjects.push({
@@ -57,7 +53,7 @@ async function loadSubjects(pool, { kind = 'both', includeRect = false, only = n
   }
   if (kind === 'entities' || kind === 'both') {
     const { rows } = await pool.query(
-      `SELECT id, name, prompt, render_mode, ai_provider_mode, ai_provider_id
+      `SELECT id, name, prompt, render_mode, is_creature, is_playable, point_kind
          FROM entity_types ORDER BY id`,
     );
     for (const row of rows) {
@@ -71,42 +67,6 @@ async function loadSubjects(pool, { kind = 'both', includeRect = false, only = n
     }
   }
   return only ? subjects.filter(s => only.has(s.name)) : subjects;
-}
-
-// Mirrors startGenerationJob's resolution minus the request level: a bulk run
-// has no per-job override, so the type's pin wins, then the active provider.
-// A subject that resolves to LOCAL is SKIPPED rather than sent to sprite-gen:
-// this is the "regenerate through the AI providers" tool, and quietly falling
-// back to the local stub would fill the catalog with placeholder art while
-// reporting a successful run.
-function resolveProviderId(subject, active, providerForDefault = null) {
-  const target = resolveGenerationTarget({
-    request: {},
-    type: {
-      ai_provider_mode: subject.row.ai_provider_mode,
-      ai_provider_id: subject.row.ai_provider_id,
-    },
-    active,
-  });
-  if (target.source === 'remote') return target.providerId;
-  // Only a type that made NO choice is redirected. One pinned to 'local' asked
-  // for the local service by name and is left alone.
-  if (providerForDefault && subject.row.ai_provider_mode !== 'local') {
-    return providerForDefault;
-  }
-  return null;
-}
-
-async function planRun(pool, opts = {}) {
-  const active = await aiProviders.loadActiveProviderWithSecret(pool).catch(() => null);
-  const subjects = await loadSubjects(pool, opts);
-  const planned = subjects.map(s => ({
-    ...s, providerId: resolveProviderId(s, active, opts.providerForDefault),
-  }));
-  return {
-    work: planned.filter(s => s.providerId),
-    skipped: planned.filter(s => !s.providerId),
-  };
 }
 
 // --- Cutout guard --------------------------------------------------------
@@ -174,47 +134,26 @@ function seedFor(subject, base = 0) {
   return ((hash >>> 0) % 1000000) + (Number(base) || 0);
 }
 
-async function regenerateSubject(pool, subject, provider, { seed, sameSeed = false, deps = {} } = {}) {
-  // `seed` is the BASE, not the value sent, unless the caller insists.
+// Makes one picture and links it. `seed` is the BASE, not the value sent, unless sameSeed.
+async function regenerateSubject(pool, subject, { seed, sameSeed = false, forgeImages } = {}) {
   const subjectSeed = sameSeed ? (Number(seed) || 0) : seedFor(subject, seed);
-  const [biomeRow] = subject.biome ? await loadBiomes(pool, [subject.biome]) : [];
-  const prompt = composeBiomePrompt(subject.basePrompt, biomeRow || null);
-
-  const jobId = remoteImageProvider.createJob();
-  // Awaited, unlike the route's floating promise: a bulk run is sequential by
-  // design and needs each result before starting the next.
-  await remoteImageProvider.runGeneration(jobId, provider, {
-    subject: subject.name,
-    kind: subject.kind,
-    prompt,
-    seed: subjectSeed,
-    frames: 1,          // never a sheet. See the header.
-  }, deps);
-
-  const job = remoteImageProvider.getJob(jobId);
-  if (!job || job.status !== 'done') {
-    return { ok: false, error: (job && job.error) || 'job did not finish', jobId };
+  let args;
+  if (subject.kind === 'tile') {
+    const [biome] = subject.biome ? await loadBiomes(pool, [subject.biome]) : [];
+    args = tileArgs({ base: subject.basePrompt, biome: biome || null, seed: subjectSeed });
+  } else {
+    args = objectArgs({ phrase: subject.basePrompt, kind: forgeKind('entity', subject.row), seed: subjectSeed });
   }
-  const imageKey = job.result && job.result.image_key;
-  if (!imageKey) return { ok: false, error: 'job finished without an image_key', jobId };
-
-  if (subject.kind === 'object') {
-    // A header we cannot parse is NOT treated as a failure: the guard exists to
-    // catch a known, specific shape of wrong image, not to reject anything
-    // unfamiliar. Only a PNG that positively says "no alpha" is refused.
-    const head = await readObjectHead(imageKey, deps.store).catch(() => null);
-    if (pngHasAlpha(head) === false) {
-      return {
-        ok: false,
-        jobId,
-        error: 'provider returned an image with no transparency; an entity image '
-          + 'must be a cutout or it will render as an opaque square',
-      };
-    }
+  let result;
+  try {
+    result = await forgeImages.make({
+      purpose: 'bulk', ref: `${subject.table}:${subject.name}`, label: subject.name, args, resumeOpenOnly: true,
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
-
-  await pool.query(CATALOG_UPDATE[subject.table], [imageKey, subject.id]);
-  return { ok: true, imageKey, jobId, prompt, seed: subjectSeed };
+  await pool.query(CATALOG_UPDATE[subject.table], [result.image_key, subject.id]);
+  return { ok: true, imageKey: result.image_key, prompt: args.prompt, seed: subjectSeed };
 }
 
 // --- The single in-flight run -------------------------------------------
@@ -236,7 +175,6 @@ function publicView(run) {
     total: run.total,
     done: run.done,
     failed: run.failed,
-    skipped: run.skipped,
     errors: run.errors,
     current: run.current,
     error: run.error,
@@ -266,15 +204,7 @@ function cancelRun() {
 
 async function drive(run, opts, deps) {
   const { pool } = run;
-  const loadProvider = deps.loadProvider
-    || ((id) => aiProviders.loadImageProviderWithSecret(pool, id));
   const runSubject = deps.regenerateSubject || regenerateSubject;
-
-  const providerCache = new Map();
-  const provider = async (id) => {
-    if (!providerCache.has(id)) providerCache.set(id, await loadProvider(id));
-    return providerCache.get(id);
-  };
 
   for (const subject of run.plan) {
     if (run.cancelRequested) {
@@ -284,8 +214,9 @@ async function drive(run, opts, deps) {
     run.current = { table: subject.table, name: subject.name };
     let result;
     try {
-      result = await runSubject(pool, subject, await provider(subject.providerId),
-        { seed: opts.seed || 0, sameSeed: opts.sameSeed === true, deps });
+      result = await runSubject(pool, subject, {
+        seed: opts.seed || 0, sameSeed: opts.sameSeed === true, forgeImages: deps.forgeImages,
+      });
     } catch (err) {
       result = { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -329,7 +260,7 @@ async function startRun(pool, opts = {}, deps = {}) {
     throw err;
   }
 
-  const { work, skipped } = await planRun(pool, opts);
+  const work = await loadSubjects(pool, opts);
   runCounter += 1;
   const run = {
     id: `bulk_${runCounter}`,
@@ -338,9 +269,6 @@ async function startRun(pool, opts = {}, deps = {}) {
     total: work.length,
     done: 0,
     failed: 0,
-    // Named subjects, not just a count: "12 skipped" tells an admin nothing,
-    // and these are precisely the types they need to go and pin.
-    skipped: skipped.map(s => ({ table: s.table, name: s.name })),
     errors: [],
     current: null,
     error: null,
@@ -385,8 +313,6 @@ module.exports = {
   seedFor,
   CATALOG_UPDATE,
   loadSubjects,
-  resolveProviderId,
-  planRun,
   regenerateSubject,
   startRun,
   getRun,

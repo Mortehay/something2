@@ -435,8 +435,8 @@ async function subjectsForEnqueue(db, kind, keys, {
   for (const key of keys) {
     const s = byKey.get(key);
     if (!s) { unknown.push(key); continue; }
-    if (backend === 'local') {
-      subjects.push({ kind, key, providerId: null, backend: 'local', pinned: false });
+    if (backend !== 'connector') {
+      subjects.push({ kind, key, providerId: null, backend, pinned: false });
       continue;
     }
     const row = s.row || {};

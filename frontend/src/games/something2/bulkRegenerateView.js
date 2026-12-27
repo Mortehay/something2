@@ -16,7 +16,7 @@ export function runViewState(run, kind) {
       mode: "running",
       handled,
       total: run.total,
-      // total is 0 for a run where every subject was skipped. It finishes
+      // total is 0 for a run with nothing to draw. It finishes
       // immediately so this is nearly unreachable, but a NaN width would
       // silently collapse the bar rather than fail loudly.
       percent: run.total > 0 ? Math.round((handled / run.total) * 100) : 0,
@@ -34,7 +34,6 @@ export function runViewState(run, kind) {
     stopped: run.status === "cancelled",
     done: run.done,
     failed: run.failed,
-    skipped: run.skipped || [],
     error: run.error || null,
   };
 }
@@ -47,7 +46,7 @@ export function confirmMessage({ count, countIncludingRect, noun, includeRect })
   const scope = includeRect
     ? `all ${countIncludingRect ?? count} ${noun} (including colour-box types)`
     : `${count} ${noun}`;
-  return `Regenerate ${scope} through the AI provider?\n\n`
+  return `Regenerate ${scope} with Forge Assets?\n\n`
     + "Every image is drawn again and replaces the current one. This can take "
     + "hours and can be stopped at any time.\n\n"
     + "Sprites and animations are not touched.";

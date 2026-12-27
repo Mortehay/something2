@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const request = require('supertest');
 const { adminToken, isUserLookup, ADMIN_USER_ROW } = require('./helpers/auth.js');
-const { app, __setPool, __setSpriteGen } = require('../src/index.js');
+const { app, __setPool, __setForgeImages } = require('../src/index.js');
 const { seedFor } = require('../src/services/bulkImageRegeneration');
 
 const AUTH = ['Authorization', `Bearer ${adminToken()}`];
@@ -20,21 +20,17 @@ const AUTH = ['Authorization', `Bearer ${adminToken()}`];
 //     ... This would be an opaque square" -- was PERMANENT for that subject.
 //     No retry could differ; only editing the prompt escaped it.
 
-// Captures the seed that reaches sprite-gen for a subject that already has
+// Captures the seed that reaches forge-assets for a subject that already has
 // `priorRuns` generations recorded.
 async function seedSentFor(path, body, priorRuns) {
   let sent = null;
-  __setSpriteGen({
-    postGenerate: async (b) => { sent = b; return { job_id: 'j1', recipe: { backend: 'stub', frames: 1 } }; },
-    getCapability: async () => ({ tier: 'cpu' }),
-  });
+  __setForgeImages({ start: async ({ args }) => { sent = args; return { id: 7 }; } });
   __setPool({
     query: async (sql, params) => {
       if (isUserLookup(sql)) return ADMIN_USER_ROW;
       if (/SELECT COUNT\(\*\)::int AS n FROM sprite_sets/i.test(sql)) return { rows: [{ n: priorRuns }] };
-      if (/INSERT INTO sprite_sets/i.test(sql)) return { rows: [{ id: 1, job_id: params[4] }] };
-      if (/SELECT ai_provider_mode/i.test(sql)) return { rows: [] };
-      if (/FROM ai_providers/i.test(sql)) return { rows: [] };
+      if (/INSERT INTO sprite_sets/i.test(sql)) return { rows: [{ id: 1, job_id: params[2] }] };
+      if (/FROM entity_types/i.test(sql)) return { rows: [] };
       if (/FROM biomes/i.test(sql)) return { rows: [] };
       throw new Error(`unexpected query: ${sql}`);
     },
@@ -73,7 +69,7 @@ test('tiles and entities of the same name get different seeds', async () => {
   // seedFor keys on table:name, so the tile 'rocks' and an entity 'rocks' are
   // different subjects. Deriving the table from `kind` is what preserves that.
   const asEntity = await seedSentFor('/api/entity-jobs', { entity_type: 'rocks', base_prompt: 'x' }, 0);
-  const asTile = await seedSentFor('/api/tile-jobs', { tile_type: 'rocks', base_prompt: 'x' }, 0);
+  const asTile = await seedSentFor('/api/tile-jobs', { tile_type: 'rocks', base_prompt: 'grey rocks' }, 0);
   assert.notStrictEqual(asEntity, asTile);
 });
 

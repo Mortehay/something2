@@ -206,8 +206,11 @@ const statusVisualsRoutes = require('./api/statusVisualsRoutes.js');
 const seedExportRoutes = require('./api/seedExportRoutes.js');
 const tunnelRoutes = require('./api/tunnelRoutes.js');
 const forgeRoutes = require('./api/forgeRoutes.js');
-const forgeClient = require('./services/forgeClient.js').fromEnv();
-const { createForgeJobs } = require('./services/forgeJobs.js');
+const { ForgeError, fromEnv: forgeClientFromEnv } = require('./services/forgeClient.js');
+const forgeClient = forgeClientFromEnv();
+const { createForgeJobs, ForgeJobError } = require('./services/forgeJobs.js');
+const { createForgeImages, isForgeJobId, JOB_PREFIX: FORGE_JOB_PREFIX } = require('./services/forgeImages.js');
+const forgePrompt = require('./services/forgePrompt.js');
 const imageVariantRoutes = require('./api/imageVariantRoutes.js');
 // requestAutoShrink() never throws and is a no-op until boot starts the timer.
 const { requestAutoShrink, startAutoShrinkTimer, stopAutoShrinkTimer } = require('./services/imageAutoShrink.js');
@@ -435,6 +438,7 @@ const {
 // because a sprite-gen job id is interpolated into an internal URL path
 // (SOMET-182), and remote ids never reach that path at all.
 async function fetchJobDocument(jobId) {
+  if (isForgeJobId(jobId)) return forgeImages.document(jobId);
   if (remoteImageProvider.isRemoteJobId(jobId)) {
     const job = remoteImageProvider.getJob(jobId);
     // The remote registry is in memory, so an id it has never heard of is
@@ -659,6 +663,8 @@ app.use('/api/admin/tunnels', tunnelRoutes(guardPool));
 app.use('/api/admin/images', imageVariantRoutes(guardPool));
 const forgeJobs = createForgeJobs({ pool: guardPool, client: forgeClient });
 app.use('/api/admin/forge', forgeRoutes(guardPool, { client: forgeClient, jobs: forgeJobs }));
+let forgeImages = createForgeImages({ pool: guardPool, client: forgeClient, jobs: forgeJobs });
+const __setForgeImages = (impl) => { forgeImages = impl; };
 // SOMET-718. Dev-only: the board's own backend never sets BOARD_TAB_ENABLED.
 mountBoardRoutes(app, guardPool, process.env);
 app.use('/api/creature-skills', creatureSkillsRoutes(guardPool));
@@ -3760,8 +3766,44 @@ async function resolveGenerationSeed(db, requested, kind, subject) {
   return bulkImageRegeneration.seedFor({ table: typeTableForKind(kind), name: subject }, attempts);
 }
 
+// One still picture for a tile or an entity, from forge-assets.
+async function startForgeStill(req, res, { subject, kind, seed }) {
+  const base = String(req.body.base_prompt || subject || '');
+  const [biome = null] = req.body.biome ? await loadBiomes(pool, [req.body.biome]) : [];
+  let args;
+  if (kind === 'tile') {
+    args = forgePrompt.tileArgs({ base, biome, seed });
+  } else {
+    const { rows: [row] } = await pool.query(
+      'SELECT is_creature, is_playable, point_kind FROM entity_types WHERE name = $1', [subject],
+    );
+    args = forgePrompt.objectArgs({ phrase: base, kind: forgePrompt.forgeKind('entity', row), biome, seed });
+  }
+  if (args.prompt.length < 3) return res.status(400).json({ error: 'Describe what to draw first.' });
+  let job;
+  try {
+    job = await forgeImages.start({ purpose: `${kind}-editor`, ref: subject, label: subject, args, userId: req.user.id });
+  } catch (err) {
+    if (err instanceof ForgeJobError) return res.status(409).json({ error: err.message });
+    if (err instanceof ForgeError) return res.status(502).json({ error: err.message });
+    throw err;
+  }
+  const { rows: [row] } = await pool.query(
+    `INSERT INTO sprite_sets (creature, backend, seed, frames, job_id, generation_kind, base_prompt, status)
+     VALUES ($1, 'forge', $2, 1, $3, $4, $5, 'queued') RETURNING *`,
+    [subject, seed, FORGE_JOB_PREFIX + job.id, kind, args.prompt],
+  );
+  return res.status(201).json(row);
+}
+
 async function startGenerationJob(req, res, { subject, kind, defaultFrames, failureMessage }) {
   try {
+    // Animations and directional sets still use the older generators.
+    if (kind && (Number(req.body.frames) || defaultFrames) <= 1) {
+      if (typeof subject !== 'string' || !subject.trim()) return res.status(400).json({ error: 'Say which one to draw.' });
+      const stillSeed = await resolveGenerationSeed(pool, req.body.seed, kind, subject);
+      return await startForgeStill(req, res, { subject, kind, seed: stillSeed });
+    }
     const { base_prompt, biome, backend, frames, tier } = req.body;
     const seed = await resolveGenerationSeed(pool, req.body.seed, kind, subject);
     // Biome art context (palette / style / exclusions) is composed into the
@@ -3943,10 +3985,7 @@ app.post('/api/bulk-image-jobs', adminGuard, async (req, res) => {
       kind: req.body.kind,
       includeRect: req.body.include_rect === true,
       seed: Number.isInteger(req.body.seed) ? req.body.seed : 0,
-      providerForDefault: Number.isInteger(req.body.provider_for_default)
-        ? req.body.provider_for_default
-        : null,
-    });
+    }, { forgeImages });
     res.status(201).json(run);
   } catch (err) {
     // A second click while a run is going is an ordinary thing for an admin to
@@ -4235,7 +4274,7 @@ app.post('/api/art-jobs', adminGuard, async (req, res) => {
     }
     const keys = Array.isArray(req.body.keys) ? req.body.keys.filter((k) => typeof k === 'string') : [];
     if (keys.length === 0) return res.status(400).json({ error: 'keys must be a non-empty array' });
-    const backend = req.body.backend === 'local' ? 'local' : 'connector';
+    const backend = ['local', 'connector'].includes(req.body.backend) ? req.body.backend : 'forge';
     const forcePrompt = req.body.force_prompt === true;
     if (forcePrompt && !catalogSubjects.takesDescription(kind)) {
       return res.status(409).json({
@@ -4434,7 +4473,8 @@ app.post('/api/art-jobs/dispatch', adminGuard, async (req, res) => {
     } else {
       const { rows: [mix] } = await pool.query(
         `SELECT count(*) FILTER (WHERE backend = 'local')::int AS local,
-                count(*) FILTER (WHERE backend <> 'local')::int AS connector
+                count(*) FILTER (WHERE backend = 'connector')::int AS connector,
+                count(*) FILTER (WHERE backend = 'forge')::int AS forge
            FROM art_jobs WHERE state = 'queued'`);
       if (mix.connector > 0) {
         return res.status(400).json({
@@ -4443,7 +4483,7 @@ app.post('/api/art-jobs/dispatch', adminGuard, async (req, res) => {
         });
       }
       // Kept a refusal rather than a no-op drain, with the true reason.
-      if (mix.local === 0) {
+      if (mix.local + mix.forge === 0) {
         return res.status(400).json({ error: 'nothing is queued -- queue subjects first' });
       }
     }
@@ -4462,6 +4502,7 @@ app.post('/api/art-jobs/dispatch', adminGuard, async (req, res) => {
       // The same sprite-gen client the interactive local path uses (and the
       // one __setSpriteGen swaps in tests), for backend='local' jobs.
       deps: { spriteGen },
+      forgeImages,
       limit: Math.min(Math.max(parseInt(req.body.limit, 10) || 10, 1), 100),
       // Defaults to ONE. The remote card's effective headroom is under one
       // SDXL pipeline, so two concurrent generations ask the driver for memory
@@ -4517,7 +4558,7 @@ app.post('/api/art-jobs/requeue', adminGuard, async (req, res) => {
     // crash where the honest answer is "nothing to do, they are already
     // queued", and the operator cannot tell those apart from a real fault.
     const { rows: failed } = await pool.query(
-      `SELECT f.id, f.subject_kind, f.subject_key, f.seed, f.last_error, f.updated_at,
+      `SELECT f.id, f.subject_kind, f.subject_key, f.seed, f.last_error, f.updated_at, f.backend,
               EXISTS (SELECT 1 FROM art_jobs l
                        WHERE l.subject_kind = f.subject_kind
                          AND l.subject_key = f.subject_key
@@ -4572,6 +4613,7 @@ app.post('/api/art-jobs/requeue', adminGuard, async (req, res) => {
       // subject also qualifies when the request it would be sent NOW differs
       // from the one recorded when it failed.
       const changeCheck = artDispatcher.subjectResolver(pool);
+      const concept = await forgeImages.concept();
       const changed = await Promise.all(mine.map(async (r) => {
         if (await artDescriptions.recipeChangedSince(pool, r.subject_kind, r.subject_key, r.updated_at)) {
           return true;
@@ -4582,7 +4624,7 @@ app.post('/api/art-jobs/requeue', adminGuard, async (req, res) => {
         // "changed" with nothing fixed.
         if (action !== 'reseed') return false;
         try {
-          return await artDispatcher.requestChangedSinceFailure(pool, r, { resolveSubject: changeCheck });
+          return await artDispatcher.requestChangedSinceFailure(pool, r, { resolveSubject: changeCheck, concept });
         } catch (err) {
           // Cannot tell is not "changed": the refusal stands, as it did before.
           console.error('art requeue: could not compare the request', err && err.message);
@@ -6200,7 +6242,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  app, __setSpriteGen, __setPool, __setAuthorityHandle, validateItemType, boundedCacheSet,
+  app, __setSpriteGen, __setForgeImages, __setPool, __setAuthorityHandle, validateItemType, boundedCacheSet,
   apiRateLimiter, behaviorFieldError, abilityFieldError, behaviorAbilitiesError, behaviorSkillsError,
   entityTypeFieldError, shouldMigrateOnBoot, runMigrations, __setMigrationRunner, __setSpecDir,
 };

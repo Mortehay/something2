@@ -11,7 +11,10 @@ const descriptions = require('./artPromptDescriptions.js');
 const subjectDescriber = require('./subjectDescriber.js');
 const failures = require('./artFailures.js');
 const localArt = require('./localArtGenerator.js');
+const { FORGE_PROVIDER } = require('./forgeImages.js');
+const forgePrompt = require('./forgePrompt.js');
 const rap = require('./remoteAudioProvider.js');
+const { loadBiomes } = require('./biomes.js');
 const {
   buildObjectPrompt, BACKDROP, CUTOUT_BACKDROP, OBJECT_NEGATIVES, ENTITY_FRAMING,
 } = require('./objectPrompt.js');
@@ -154,6 +157,10 @@ function isFigure(row) {
   return row.is_creature === true || row.is_playable === true || PERSON_POINT_KINDS.has(row.point_kind);
 }
 
+async function biomeOf(db, subject) {
+  return subject.biome ? (await loadBiomes(db, [subject.biome]))[0] || null : null;
+}
+
 async function requestForSubject(db, job, subject, reg, provider) {
   const generationKind = reg.generationKind;
   // A kind that composes its own prompt does so (tiles need their biome's
@@ -185,6 +192,19 @@ async function requestForSubject(db, job, subject, reg, provider) {
   const { phrase, promptModel } = await descriptions.subjectPhrase(
     db, job.subject_kind, job.subject_key, subject.basePrompt,
   );
+
+  if (provider && provider.forge) {
+    const seed = Number(job.seed);
+    const args = generationKind === 'tile'
+      ? forgePrompt.tileArgs({ base: subject.basePrompt, phrase, biome: await biomeOf(db, subject), seed })
+      : forgePrompt.objectArgs({
+        phrase: forgePrompt.iconPhrase(job.subject_kind, {
+          name: catalogSubjects.labelSubject(subject.name), phrase, written: phrase !== subject.basePrompt,
+        }),
+        kind: forgePrompt.forgeKind(job.subject_kind, subject.row), corrections, avoid, seed,
+      });
+    return { ...args, purpose: 'art', ref: String(job.id), label: subject.name || subject.key, args, promptModel };
+  }
 
   // SOMET-535. The LOCAL backend gets the plain subject phrase: sprite-gen's
   // build_object_prompt adds its own isolated-object framing and keys a WHITE
@@ -465,9 +485,11 @@ async function defaultWriteArt(db, job, imageKey, {
     // check above, passed the provider's own 422 (which fires near 1%), and was
     // recorded as a success. In an icon slot it is a magenta square.
     //
+    // Not for forge-assets: its cutouts are stored cropped, and were measured before that.
+    //
     // Skipped entirely when the object cannot be read or decoded: same rule as
     // everything else here, refuse only what we can positively see is wrong.
-    const bytes = await readWholeObject(imageKey, deps.store).catch(() => null);
+    const bytes = provider?.forge ? null : await readWholeObject(imageKey, deps.store).catch(() => null);
     const profile = bytes && alphaProfile(bytes);
     if (profile && profile.transparentPct < MIN_TRANSPARENT_PCT()) {
       throw new Error(`the provider returned an image that is only `
@@ -514,11 +536,10 @@ async function objectSizeRefusal(db, provider, subjects = catalogSubjects, loadP
   // pin, so the provider a subject will use is not necessarily the one this
   // batch was started with.
   const { rows } = await db.query(
-    // Local rows are exempt: the 1024 rule is about SDXL on a remote provider,
-    // and sprite-gen picks its own size. Counting them would refuse -- or
+    // Only connector rows: the 1024 rule is about SDXL on a remote provider. Counting them would refuse -- or
     // offer to delete -- local work against a provider it never touches.
     `SELECT subject_kind, provider_id, count(*)::int AS n
-       FROM art_jobs WHERE state = 'queued' AND backend <> 'local'
+       FROM art_jobs WHERE state = 'queued' AND backend = 'connector'
       GROUP BY subject_kind, provider_id ORDER BY subject_kind, provider_id`);
   // EVERY blocking group, not the first. The console offers to drop exactly
   // these rows so the rest of the queue can run, and a refusal that named one
@@ -609,6 +630,7 @@ async function requestChangedSinceFailure(db, job, {
   subjects = catalogSubjects,
   loadProvider = aiProviders.loadImageProviderWithSecret,
   resolveSubject = null,
+  concept = null,
 } = {}) {
   const { rows } = await db.query(
     `SELECT composed_prompt, provider_id, params FROM art_generations
@@ -617,12 +639,20 @@ async function requestChangedSinceFailure(db, job, {
     [job.id],
   );
   const last = rows[0];
-  if (!last || last.composed_prompt == null || !Number.isInteger(last.provider_id)) return false;
+  const isForge = job.backend === 'forge';
+  if (!last || last.composed_prompt == null || (!isForge && !Number.isInteger(last.provider_id))) return false;
   const reg = subjects.registryFor(job.subject_kind);
   if (!reg) return false;
   const getSubject = resolveSubject || subjectResolver(db, subjects);
   const subject = await getSubject(job.subject_kind, job.subject_key);
   if (!subject) return false;
+  const same = (body) => stableJson({ prompt: body.prompt || null, ...history.paramsFrom(body) })
+    === stableJson({ prompt: last.composed_prompt, ...history.paramsFrom(last.params || {}) });
+  if (isForge) {
+    // Without recorded params nothing was sent, so there is nothing to compare.
+    if (!last.params?.concept) return false;
+    return !same({ ...(await requestForSubject(db, job, subject, reg, FORGE_PROVIDER)).args, concept });
+  }
   const provider = await loadProvider(db, last.provider_id);
   // A local provider has no template and its failures record no sent body.
   if (!provider || provider.local) return false;
@@ -630,9 +660,7 @@ async function requestChangedSinceFailure(db, job, {
   const body = remote.buildBody(provider, await requestForSubject(db, job, subject, reg, provider));
   // Both sides through paramsFrom's whitelist, and the prompt normalised the
   // way record() stores it, so only a real difference can register.
-  const now = { prompt: body.prompt || null, ...history.paramsFrom(body) };
-  const then = { prompt: last.composed_prompt, ...history.paramsFrom(last.params || {}) };
-  return stableJson(now) !== stableJson(then);
+  return !same(body);
 }
 
 // The longest a drain will sit waiting for a backoff to expire before looking
@@ -676,7 +704,9 @@ async function dispatch(db, {
   onResult = null,
   generate,
   // SOMET-535. What draws a backend='local' job; injected by tests.
+  // forgeImages draws backend='forge' jobs.
   localGenerate = localArt.runGeneration,
+  forgeImages = null,
   buildRequest,
   writeArt,
   subjects = catalogSubjects,
@@ -745,15 +775,17 @@ async function dispatch(db, {
       // to sprite-gen and is never resolved to the batch's remote provider --
       // that fallback is how "Local" jobs used to be drawn remotely.
       const isLocal = job.backend === 'local';
+      const isForge = job.backend === 'forge';
       // The job's own provider, not the batch's, when its type is pinned.
       let jobProvider = provider;
       if (isLocal) jobProvider = localArt.LOCAL_PROVIDER;
+      else if (isForge) jobProvider = FORGE_PROVIDER;
       else if (!buildRequest) {
         jobProvider = await resolveJobProvider(db, job.provider_id, provider, loadProvider);
       }
       const result = await runOne(db, job, {
         provider: jobProvider,
-        generate: isLocal ? localGenerate : generate,
+        generate: isForge ? forgeImages.runGeneration : (isLocal ? localGenerate : generate),
         buildRequest,
         writeArt,
         resolveSubject,
@@ -1036,8 +1068,8 @@ function startDrain(db, opts = {}) {
         if (tripped) {
           self.error = lastCause && lastCause.kind === failures.KINDS.AUTH
             ? `stopped after ${brokenSubjects.size} different subjects in a row were refused `
-              + 'as unauthorised -- the provider rejected its token. Fix the token under AI '
-              + 'Providers, then start the batch again. Nothing was lost: they are still queued.'
+              + `as unauthorised -- the provider rejected its token. ${lastCause.detail} `
+              + 'Then start the batch again. Nothing was lost: they are still queued.'
             : `stopped after ${brokenSubjects.size} different subjects failed on the `
               + 'provider in a row -- it looks down rather than the subjects being bad. '
               + 'Nothing was lost: they are queued and will retry.';

@@ -60,7 +60,7 @@ export function ProviderChoice({ value, onChange }) {
   return (
     <div style={{ marginBottom: '0.75rem' }}>
       <label style={{ display: 'block', fontSize: '1.1rem', color: 'var(--s2-accent)', marginBottom: '0.25rem' }}>
-        Generate with
+        Animation drawn by
       </label>
       <select
         value={value}
@@ -75,9 +75,8 @@ export function ProviderChoice({ value, onChange }) {
         ))}
       </select>
       <div style={{ fontSize: '1rem', opacity: 0.6, marginTop: '0.25rem' }}>
-        Which service draws this image, for this generation only — Save Changes does not
-        store it. The saved choice is "Generation service" below. "Default" follows the
-        active provider in AI Providers settings.
+        Only for "Generate animation", and only this once. Still pictures always come from
+        Forge Assets. "Default" follows the active provider in AI Providers settings.
       </div>
     </div>
   );
@@ -98,7 +97,7 @@ export function ProviderAnimationNote({ provider }) {
   if (chosen.sheet_layout) return null;           // configured, nothing to warn about
 
   return (
-    <div style={{ fontSize: '1rem', opacity: 0.75, marginBottom: '0.75rem', color: 'var(--s2-warning, #d9822b)' }}>
+    <div style={{ fontSize: '1rem', opacity: 0.75, marginBottom: '0.75rem', color: 'var(--s2-warning)' }}>
       “{chosen.name}” has no sprite-sheet layout configured, so “Generate animation” will
       return a sheet this side cannot cut. Set the layout and grid in AI Providers settings.
     </div>

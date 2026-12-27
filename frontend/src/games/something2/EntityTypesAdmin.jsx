@@ -19,6 +19,7 @@ import { BOSS_TIERS, BOSS_TIER_LABELS, ENTITY_ELEMENTS, LOOT_RARITIES, LOOT_TIER
 import { syncApprovedAsset } from './entityAssetSync.js';
 import { orphanedSpawnTiles } from './catalogReferences.js';
 import { withOptionalBiome, withOptionalProvider } from './generationJobPayload.js';
+import ForgeStyleNote from './ForgeStyleNote.jsx';
 import { ProviderChoice, ProviderAnimationNote, useWillUseLocal } from './ProviderChoice.jsx';
 import { ProviderPinField, pinToSelectValue, selectValueToPin } from './ProviderPinField.jsx';
 import { HiOutlineMagnifyingGlass } from "react-icons/hi2";
@@ -804,7 +805,7 @@ function EntityTexturePanel({ entity, prompt }) {
           { entity_type: entity.name, base_prompt: base, frames: which === 'animated' ? 4 : 1 },
           biome,
         ),
-        provider,
+        which === 'animated' ? provider : '',
       ),
       { onSuccess: (data) => setJobId(data.job_id) }
     );
@@ -855,9 +856,10 @@ function EntityTexturePanel({ entity, prompt }) {
           {biomes.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}
         </select>
         <div style={{ fontSize: '1rem', opacity: 0.6, marginTop: '0.25rem' }}>
-          Steers the generated art toward that biome's palette, style and exclusions.
+          Adds that biome's colours and leaves out what does not belong there.
         </div>
       </div>
+      <ForgeStyleNote />
       <ProviderChoice value={provider} onChange={setProvider} />
       <ProviderAnimationNote provider={provider} />
       <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -874,6 +876,7 @@ function EntityTexturePanel({ entity, prompt }) {
         <div style={{ marginTop: '0.75rem', fontSize: '1.1rem' }}>
           {status && status !== 'done' && status !== 'error' && <span>Generating… ({job?.progress?.done ?? 0}/{job?.progress?.total ?? 0})</span>}
           {status === 'error' && <span style={{ color: 'var(--s2-danger)' }}>Generation failed: {job?.error}</span>}
+          {status === 'done' && result?.warning && <div style={{ color: 'var(--s2-warning)' }}>Check before approving: {result.warning}</div>}
           {status === 'done' && result && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginTop: '0.5rem' }}>
               {previewUrl && <img src={previewUrl} alt="preview" style={{ width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated', background: 'var(--s2-bg)', borderRadius: 6 }} />}

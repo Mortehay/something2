@@ -36,7 +36,7 @@ function paramsFrom(req) {
   // and override_settings is deliberately NOT here: it is the block a provider
   // template can hide credentials in.
   for (const k of ['width', 'height', 'steps', 'cfg_scale', 'sampler', 'sampler_name',
-    'negative_prompt', 'cutout', 'frames']) {
+    'negative_prompt', 'cutout', 'frames', 'avoid', 'concept', 'transparent']) {
     if (req[k] !== undefined) out[k] = req[k];
   }
   return out;

@@ -22,14 +22,14 @@ import {
   useArtNotes, useAddArtNote, useRemoveArtNote,
   useArtDescription, useWriteDescription, useClearDescription,
 } from './useArtConsole.js';
-import { useAiProviders } from './useAiProviders.js';
+import ForgeStyleNote from './ForgeStyleNote.jsx';
 import { assetUrlVersioned } from './useTileSprites.js';
 import { draftText, draftLength, isDirty } from './artDescriptionDraft.js';
 import {
   sortSubjects, freezeOrder, applyFilters, clampPage, pageCount, toggle, selectPage, deselectPage,
   isPageFullySelected, selectAllMatching, selectAllLabel, byKind, subjectId,
   enqueueSummary, coverage, selectionOutsideFilter, promptIneligibleCount, PAGE_SIZE, filtersFromParams,
-  joinInFlight, paramsFromFilters, startBatchBlocker, createUrlEcho, startBatchBody,
+  joinInFlight, paramsFromFilters, createUrlEcho,
 } from './artSelection.js';
 import {
   batchProgress, formatDuration, claimedAgo, partitionInFlight, previewNames, blockedPanel, singleFlight,
@@ -448,12 +448,6 @@ function ArtConsoleAdmin() {
   const { kinds, subjects, isLoadingSubjects, subjectsError } = useArtSubjects({
     live: Boolean(run?.running),
   });
-  const { providers, activeProvider } = useAiProviders();
-  // Art console generation is image-only; an audio provider has no txt2img
-  // endpoint to enqueue a tile/entity job against, and activeProvider above
-  // is already image-only (useAiProviders.pickActive) -- this list must
-  // agree with it.
-  const imageProviders = (providers || []).filter((p) => (p.modality || 'image') === 'image');
   const enqueue = useEnqueueArt();
   const startBatch = useStartArtBatch();
   const stopBatch = useStopArtBatch();
@@ -502,8 +496,6 @@ function ArtConsoleAdmin() {
     setPage(1);
   };
   const [selected, setSelected] = useState(new Set());
-  const [backend, setBackend] = useState('connector');
-  const [providerId, setProviderId] = useState('');
   const [forcePrompt, setForcePrompt] = useState(false);
   const [notice, setNotice] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -647,13 +639,8 @@ function ArtConsoleAdmin() {
     </Pager>
   );
 
-  // Under Local the Provider select is hidden, so its value must not ride
-  // along: a provider chosen under Connector and then hidden by switching to
-  // Local used to start a remote batch while the page said no provider is
-  // used (SOMET-535). See startBatchBody.
-  const startBody = () => startBatchBody({ backend, providerId, activeProvider });
+  const startBody = () => ({ concurrency: 1 });
   const onStart = () => startBatch.mutate(startBody());
-  const startBlocker = startBatchBlocker({ backend, providerId, activeProvider });
   // A size refusal names the queued groups that block it. Offered as ONE
   // action -- drop exactly those, then start -- because the admin's intent is
   // "run what can run"; the dropped subjects can be re-queued on a 1024
@@ -695,8 +682,6 @@ function ArtConsoleAdmin() {
       // the tile kinds before it, and those must not be reported as lost.
       const { results, error, unsent } = await enqueue.mutateAsync({
         byKind: grouped,
-        backend,
-        providerId: backend === 'connector' && providerId ? Number(providerId) : null,
         forcePrompt,
       });
       // Reported rather than assumed: enqueue is idempotent, so "100 selected,
@@ -763,26 +748,8 @@ function ArtConsoleAdmin() {
           <input value={search} onChange={(e) => setFilter({ search: e.target.value, exact: false })}
             placeholder="name or key" />
         </Field>
-        <Field>
-          Backend
-          <select value={backend} onChange={(e) => setBackend(e.target.value)}>
-            <option value="connector">AI connector</option>
-            <option value="local">Local sprite-gen</option>
-          </select>
-        </Field>
-        {backend === 'local' && (
-          <Hint>Drawn by the local sprite-gen service — no AI provider is used.</Hint>
-        )}
-        {backend === 'connector' && (
-          <Field>
-            Provider
-            <select value={providerId} onChange={(e) => setProviderId(e.target.value)}>
-              <option value="">(the active provider)</option>
-              {imageProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </Field>
-        )}
       </Bar>
+      <ForgeStyleNote />
 
       <Bar>
         <BatchOption title="Generate a fresh subject description on the GPU box before drawing">
@@ -808,8 +775,7 @@ function ArtConsoleAdmin() {
         )}
         <Button
           onClick={onStart}
-          disabled={run?.running || Boolean(startBlocker)}
-          title={startBlocker || undefined}
+          disabled={run?.running}
         >
           {run?.running ? 'Running…' : 'Start batch'}
         </Button>
@@ -1034,7 +1000,7 @@ function ArtConsoleAdmin() {
                 >Retry {g.count} with a new seed</Secondary>
               )}
               {g.action === 'fix_config' && (
-                <Hint>Change the provider under AI Providers, then requeue.</Hint>
+                <Hint>Fix the connection shown in the Forge Assets tab, then requeue.</Hint>
               )}
             </FailGroup>
           ))}

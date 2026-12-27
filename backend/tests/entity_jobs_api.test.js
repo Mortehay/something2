@@ -2,7 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert');
 const request = require('supertest');
 const { adminToken, isUserLookup, ADMIN_USER_ROW } = require('./helpers/auth.js');
-const { app, __setPool, __setSpriteGen } = require('../src/index.js');
+const { app, __setPool, __setForgeImages } = require('../src/index.js');
+
+// Stands in for forge-assets: records each request, answers with a stored job.
+function captureForge() {
+  const seen = [];
+  __setForgeImages({ start: async (spec) => { seen.push(spec); return { id: 7 }; } });
+  return seen;
+}
 
 const AUTH = ['Authorization', `Bearer ${adminToken()}`];
 
@@ -24,14 +31,11 @@ function mockPool(handlers) {
   };
 }
 
-test('POST /api/entity-jobs passes kind:object to sprite-gen and records a queued row', async () => {
-  let sentBody = null;
-  __setSpriteGen({
-    postGenerate: async (body) => { sentBody = body; return { job_id: 'job7', recipe: { backend: 'stub', frames: 1 } }; },
-    getCapability: async () => ({ tier: 'cpu' }),
-  });
+test('POST /api/entity-jobs asks forge-assets for a cutout and records a queued row', async () => {
+  const seen = captureForge();
   const pool = mockPool([
-    [/INSERT INTO sprite_sets/i, (p) => ({ rows: [{ id: 1, creature: p[0], job_id: p[4], status: 'queued' }] })],
+    [/FROM entity_types WHERE name/i, () => ({ rows: [{ is_creature: false }] })],
+    [/INSERT INTO sprite_sets/i, (p) => ({ rows: [{ id: 1, creature: p[0], job_id: p[2], status: 'queued' }] })],
   ]);
   __setPool(pool);
 
@@ -39,15 +43,14 @@ test('POST /api/entity-jobs passes kind:object to sprite-gen and records a queue
     .send({ entity_type: 'Tree', base_prompt: 'a tall oak', frames: 1, seed: 0 });
 
   assert.equal(res.status, 201);
-  // 'object' is what makes this the cheap flat path; 'creature' would generate
-  // one image per direction per frame instead of one image per frame.
-  assert.equal(sentBody.kind, 'object');
-  assert.equal(sentBody.creature, 'Tree');
-  assert.equal(sentBody.base_prompt, 'a tall oak');
-  assert.equal(res.body.job_id, 'job7');
+  assert.equal(seen[0].ref, 'Tree');
+  assert.equal(seen[0].args.kind, 'prop');
+  assert.equal(seen[0].args.transparent, true, 'an entity stands on terrain, so it needs a cutout');
+  assert.match(seen[0].args.prompt, /^a tall oak, /);
+  assert.equal(res.body.job_id, 'forge_7');
   const insert = pool.calls.find((c) => /INSERT INTO sprite_sets/i.test(c.sql));
   assert.equal(insert.params[0], 'Tree');
-  assert.equal(insert.params[4], 'job7');
+  assert.equal(insert.params[2], 'forge_7');
 });
 
 test('POST /api/entity-types/:id/image sets image, clears sprite, flips render_mode to static', async () => {

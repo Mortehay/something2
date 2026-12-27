@@ -31,12 +31,25 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
   let timer = null;
   let refreshing = null;
 
+  const chosenConcept = () => getSetting(pool, 'forge_concept');
+
   async function get(id) {
     return (await pool.query('SELECT * FROM forge_jobs WHERE id = $1', [id])).rows[0] || null;
   }
 
   async function list(limit = 20) {
     return (await pool.query('SELECT * FROM forge_jobs ORDER BY id DESC LIMIT $1', [limit])).rows;
+  }
+
+  async function latest(purpose, ref) {
+    return (await pool.query(
+      'SELECT * FROM forge_jobs WHERE purpose = $1 AND ref = $2 ORDER BY id DESC LIMIT 1', [purpose, ref],
+    )).rows[0] || null;
+  }
+
+  async function setResult(id, result) {
+    await pool.query('UPDATE forge_jobs SET result = $2::jsonb WHERE id = $1', [id, JSON.stringify(result)]);
+    return result;
   }
 
   // Never moves a finished row back.
@@ -62,7 +75,7 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
   }
 
   async function submit({ tool, purpose, label, args, ref = '', concept, userId = null }) {
-    const useConcept = concept || await getSetting(pool, 'forge_concept');
+    const useConcept = concept || await chosenConcept();
     await client.call('concept_get', { concept: useConcept });
 
     const id = (await pool.query("SELECT nextval(pg_get_serial_sequence('forge_jobs', 'id'))::int AS id")).rows[0].id;
@@ -116,6 +129,13 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
     }
   }
 
+  // One job, now. Null when there is no such row.
+  async function refresh(id) {
+    const row = await get(id);
+    if (row && !TERMINAL.includes(row.state)) await refreshRow(row);
+    return get(id);
+  }
+
   async function refreshAll() {
     const open = (await pool.query(
       'SELECT * FROM forge_jobs WHERE NOT (state = ANY($1::text[])) ORDER BY id', [TERMINAL],
@@ -152,7 +172,7 @@ function createForgeJobs({ pool, client, sendingGraceMs = SENDING_GRACE_MS, poll
     timer = null;
   }
 
-  return { submit, refreshOpen, get, list, cancel, start, stop };
+  return { submit, refreshOpen, refresh, get, list, latest, setResult, concept: chosenConcept, cancel, start, stop };
 }
 
 module.exports = { createForgeJobs, ForgeJobError, assetName, TERMINAL };

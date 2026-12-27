@@ -51,9 +51,7 @@ export function useStartBulkImageRun() {
     onSuccess: (run) => {
       qc.setQueryData(KEY, run);
       if (run.total === 0) {
-        // The "nothing happened" case that would otherwise look like a hung
-        // spinner: every subject resolved to the local service.
-        toast.error(`Nothing to generate — ${run.skipped.length} type(s) have no AI provider`);
+        toast.error('Nothing to generate');
       } else {
         toast.success(`Regenerating ${run.total} image${run.total === 1 ? "" : "s"}`);
       }

@@ -3,7 +3,7 @@ import {
   subjectId, sortSubjects, freezeOrder, clampPage, pageCount, toggle, selectPage, deselectPage,
   isPageFullySelected, selectAllMatching, selectAllLabel, byKind, applyFilters,
   enqueueSummary, enqueueByKind, coverage, selectionOutsideFilter, promptIneligibleCount, PAGE_SIZE,
-  filtersFromParams, joinInFlight, paramsFromFilters, startBatchBlocker, startBatchBody, createUrlEcho,
+  filtersFromParams, joinInFlight, paramsFromFilters, createUrlEcho,
 } from '../artSelection.js';
 
 const S = (kind, key, extra = {}) => ({ kind, key, name: key, has_art: false, ...extra });
@@ -425,39 +425,6 @@ describe('paramsFromFilters', () => {
   it('writes the same names the Skill Tree deep link uses', () => {
     expect(paramsFromFilters({ kind: 'skill', art: 'all', search: 'war_whirlwind' }).toString())
       .toBe('kind=skill&art=all&q=war_whirlwind');
-  });
-});
-
-// SOMET-535 rework: under Local the batch is drawn by sprite-gen, so a missing
-// remote provider must not disable Start.
-describe('startBatchBlocker', () => {
-  it('needs a provider for a connector batch', () => {
-    expect(startBatchBlocker({ backend: 'connector', providerId: '', activeProvider: null }))
-      .toMatch(/provider/i);
-  });
-
-  it('is satisfied by the active provider or a chosen one', () => {
-    expect(startBatchBlocker({ backend: 'connector', providerId: '', activeProvider: { id: 1 } }))
-      .toBeNull();
-    expect(startBatchBlocker({ backend: 'connector', providerId: '3', activeProvider: null }))
-      .toBeNull();
-  });
-
-  it('does not need a provider for a local batch', () => {
-    expect(startBatchBlocker({ backend: 'local', providerId: '', activeProvider: null })).toBeNull();
-  });
-});
-
-describe('startBatchBody', () => {
-  it('sends no provider under Local, even one left in the hidden select', () => {
-    expect(startBatchBody({ backend: 'local', providerId: '5', activeProvider: { id: 9 } }))
-      .toEqual({ concurrency: 1 });
-  });
-  it('sends the chosen provider under Connector, else the active one', () => {
-    expect(startBatchBody({ backend: 'connector', providerId: '5', activeProvider: { id: 9 } }))
-      .toEqual({ provider_id: 5, concurrency: 1 });
-    expect(startBatchBody({ backend: 'connector', providerId: '', activeProvider: { id: 9 } }))
-      .toEqual({ provider_id: 9, concurrency: 1 });
   });
 });
 

@@ -209,7 +209,7 @@ lockedTest('queueing on a provider that does not exist is a 404 and queues nothi
     const [skill] = await cs.SUBJECTS.skill.list();
     const { rows: [{ max }] } = await pool.query('SELECT COALESCE(max(id), 0)::int AS max FROM ai_providers');
     const res = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'skill', keys: [skill.key], provider_id: max + 1000 });
+      .send({ backend: 'connector', kind: 'skill', keys: [skill.key], provider_id: max + 1000 });
     assert.equal(res.status, 404);
     assert.match(res.body.error, /provider \d+ not found/);
     const { rows } = await pool.query('SELECT count(*)::int n FROM art_jobs');
@@ -233,7 +233,7 @@ lockedTest('a malformed provider_id is a 400 naming the field, and queues nothin
       for (const bad of [99999999999, 2147483648, 0, -3, 1.5, '999999', String(providerId), true, {}]) {
         // eslint-disable-next-line no-await-in-loop
         const res = await request(app).post('/api/art-jobs').set(...AUTH)
-          .send({ kind: 'skill', keys: [skill.key], provider_id: bad });
+          .send({ backend: 'connector', kind: 'skill', keys: [skill.key], provider_id: bad });
         assert.equal(res.status, 400, `provider_id ${JSON.stringify(bad)}: ${JSON.stringify(res.body)}`);
         assert.match(res.body.error, /provider_id must be a positive integer/,
           `provider_id ${JSON.stringify(bad)} must be refused as malformed, not as a missing provider`);
@@ -244,12 +244,12 @@ lockedTest('a malformed provider_id is a 400 naming the field, and queues nothin
       // The boundary is the column's: the largest int4 is well-formed, so it
       // gets the honest 404 rather than the 400.
       const top = await request(app).post('/api/art-jobs').set(...AUTH)
-        .send({ kind: 'skill', keys: [skill.key], provider_id: 2147483647 });
+        .send({ backend: 'connector', kind: 'skill', keys: [skill.key], provider_id: 2147483647 });
       assert.equal(top.status, 404, JSON.stringify(top.body));
       // And null still means "the active provider", which is what the console
       // sends for its default option.
       const dflt = await request(app).post('/api/art-jobs').set(...AUTH)
-        .send({ kind: 'skill', keys: [skill.key], provider_id: null });
+        .send({ backend: 'connector', kind: 'skill', keys: [skill.key], provider_id: null });
       assert.equal(dflt.status, 201, JSON.stringify(dflt.body));
     } finally {
       await pool.query('UPDATE ai_providers SET is_active = false WHERE id = $1', [providerId])
@@ -273,13 +273,32 @@ lockedTest('dispatch refuses a malformed provider_id with a 400, not a 500', asy
   }
 });
 
+// With no backend named, everything goes to forge-assets: no provider is needed or recorded,
+// and a type's pin does not redirect it.
+lockedTest('queueing without a backend uses forge-assets, whatever the pins say', async (t, pool, providerId) => {
+  const [entity] = await cs.SUBJECTS.entity.list(pool);
+  const { rows: [prev] } = await pool.query(
+    'SELECT ai_provider_mode, ai_provider_id FROM entity_types WHERE name = $1', [entity.key]);
+  await pool.query("UPDATE entity_types SET ai_provider_mode = 'provider', ai_provider_id = $2 WHERE name = $1",
+    [entity.key, providerId]);
+  try {
+    const res = await request(app).post('/api/art-jobs').set(...AUTH).send({ kind: 'entity', keys: [entity.key] });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const { rows } = await pool.query('SELECT backend, provider_id FROM art_jobs');
+    assert.deepEqual(rows, [{ backend: 'forge', provider_id: null }]);
+  } finally {
+    await pool.query('UPDATE entity_types SET ai_provider_mode = $2, ai_provider_id = $3 WHERE name = $1',
+      [entity.key, prev.ai_provider_mode, prev.ai_provider_id]);
+  }
+});
+
 lockedTest('queueing rejects an empty selection and an unknown kind', async (t, pool, providerId) => {
   const empty = await request(app).post('/api/art-jobs').set(...AUTH)
-    .send({ kind: 'skill', keys: [], provider_id: providerId });
+    .send({ backend: 'connector', kind: 'skill', keys: [], provider_id: providerId });
   assert.equal(empty.status, 400);
 
   const bad = await request(app).post('/api/art-jobs').set(...AUTH)
-    .send({ kind: 'nonsense', keys: ['x'], provider_id: providerId });
+    .send({ backend: 'connector', kind: 'nonsense', keys: ['x'], provider_id: providerId });
   assert.equal(bad.status, 400);
 
   // "No active provider" is CREATED here, not assumed: a real database has
@@ -290,7 +309,7 @@ lockedTest('queueing rejects an empty selection and an unknown kind', async (t, 
   await pool.query("UPDATE ai_providers SET is_active = false WHERE is_active AND modality = 'image'");
   try {
     const noProvider = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'skill', keys: ['x'] });
+      .send({ backend: 'connector', kind: 'skill', keys: ['x'] });
     assert.equal(noProvider.status, 400,
       'the connector backend with no provider AND no active one would queue work nothing can run');
     assert.match(noProvider.body.error, /no active provider/,
@@ -320,7 +339,7 @@ lockedTest('omitting provider_id falls back to the ACTIVE provider', async (t, p
   try {
     const keys = (await cs.SUBJECTS.skill.list()).slice(0, 2).map((s) => s.key);
     const res = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'skill', keys });          // no provider_id at all
+      .send({ backend: 'connector', kind: 'skill', keys });          // no provider_id at all
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.equal(res.body.queued, 2);
 
@@ -684,7 +703,7 @@ lockedTest('queueing an object kind on a 512 provider is refused; a tile is not'
     const small = await smallProvider(t, pool);
     const [item] = await cs.SUBJECTS.item.list(pool);
     const res = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'item', keys: [item.key], provider_id: small });
+      .send({ backend: 'connector', kind: 'item', keys: [item.key], provider_id: small });
     assert.equal(res.status, 400);
     assert.equal(res.body.code, 'PROVIDER_TOO_SMALL');
     assert.match(res.body.error, /needs a 1024px provider/);
@@ -693,11 +712,11 @@ lockedTest('queueing an object kind on a 512 provider is refused; a tile is not'
 
     const [tile] = await cs.SUBJECTS.tile.list(pool);
     const ok = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'tile', keys: [tile.key], provider_id: small });
+      .send({ backend: 'connector', kind: 'tile', keys: [tile.key], provider_id: small });
     assert.equal(ok.status, 201, 'tiles are drawn at 512 by design');
 
     const big = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'item', keys: [item.key], provider_id: providerId });
+      .send({ backend: 'connector', kind: 'item', keys: [item.key], provider_id: providerId });
     assert.equal(big.status, 201);
   });
 
@@ -711,7 +730,7 @@ lockedTest('re-queueing an in-flight object under a 512 provider is not refused'
     await queue.enqueue(pool, [{ kind: 'item', key: a.key }], { backend: 'connector', providerId });
 
     const res = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'item', keys: [a.key], provider_id: small });
+      .send({ backend: 'connector', kind: 'item', keys: [a.key], provider_id: small });
     assert.equal(res.status, 201, res.body.error);
     assert.equal(res.body.queued, 0);
     assert.equal(res.body.already_live, 1);
@@ -720,7 +739,7 @@ lockedTest('re-queueing an in-flight object under a 512 provider is not refused'
 
     // A NEW subject in the same call is still refused.
     const mixed = await request(app).post('/api/art-jobs').set(...AUTH)
-      .send({ kind: 'item', keys: [a.key, b.key], provider_id: small });
+      .send({ backend: 'connector', kind: 'item', keys: [a.key, b.key], provider_id: small });
     assert.equal(mixed.status, 400);
     assert.equal(mixed.body.code, 'PROVIDER_TOO_SMALL');
   });
@@ -816,7 +835,7 @@ lockedTest('a refusal caused by a type pin says to change the pin, not the pick'
       [entity.key, small]);
     try {
       const res = await request(app).post('/api/art-jobs').set(...AUTH)
-        .send({ kind: 'entity', keys: [entity.key], provider_id: providerId });
+        .send({ backend: 'connector', kind: 'entity', keys: [entity.key], provider_id: providerId });
       assert.equal(res.status, 400);
       assert.equal(res.body.code, 'PROVIDER_TOO_SMALL');
       assert.match(res.body.error, /pinned/);

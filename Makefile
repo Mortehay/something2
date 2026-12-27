@@ -399,12 +399,11 @@ audio-seed:
 
 # --- Tile textures -------------------------------------------------------
 #
-# Three targets, in the order you use them. The first needs an AI provider and
-# the GPU it points at; the other two need neither, which is the whole point.
+# Three targets, in the order you use them. The first needs forge-assets (see
+# FORGE_ASSETS_URL in .env.example); the other two do not, which is the point.
 #
-#   make tiles-generate PROVIDER="desktop gpu"
-#       Pin every tile to that provider, give each one a biome art context if
-#       it has none, and draw the textures that are missing. Idempotent: an
+#   make tiles-generate
+#       Give each tile a biome art context if it has none, and draw the textures that are missing. Idempotent: an
 #       already-textured tile is skipped unless FORCE=1. Add ONLY=grass,sand to
 #       limit it, DRY=1 to see what it would do.
 #   make tiles-export
@@ -413,13 +412,9 @@ audio-seed:
 #   make tiles-seed
 #       Replay those committed PNGs into MinIO on a machine that has no GPU,
 #       and point the catalog at them. FORCE=1 overwrites local art.
-#
-# PROVIDER accepts the provider's name or its id; omit it to use whichever
-# provider is active in Settings.
 tiles-generate:
 	$(COMPOSE) exec -T backend node scripts/generate-tile-textures.js \
-		$(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(FORCE),--force) \
-		$(if $(ONLY),--only "$(ONLY)") $(if $(DRY),--dry-run) $(if $(NOPIN),--no-pin) $(if $(NOBIOME),--no-biome)
+		$(if $(FORCE),--force) $(if $(ONLY),--only "$(ONLY)") $(if $(DRY),--dry-run) $(if $(NOBIOME),--no-biome)
 
 tiles-export:
 	$(MAKE) art-export KIND=tile
@@ -445,31 +440,14 @@ tiles-seed:
 # out instead. Skipping entities-cutout ships every prop inside an opaque white
 # square, so entities-seed refuses art that has not been through it.
 #
-#   make entities-generate PROVIDER="desktop gpu" OBJECTS=1   # 11 props first
+#   make entities-generate OBJECTS=1   # 11 props first
 #   make entities-export
 #   make entities-cutout
 #   make entities-seed
 #
 # OBJECTS=1 limits the run to world props; CREATURES=1 to the bestiary (293 of
-# them). Same PROVIDER/FORCE/ONLY/DRY/NOPIN as the tile target. Each entity
-# gets ONE STILL -- directional walk sets remain a sprite-gen job.
-#
-# CORE=1 is the one that works. It calls the remote service's own concept
-# endpoint (/api/generate_core) instead of its A1111 txt2img shim, and the same
-# box with the same model answers that endpoint with ONE object, centred, on a
-# FLAT backdrop -- which entities-cutout can key out. txt2img on the same box
-# returns tilesets and framed cards on checkered backdrops that nothing can
-# key. Slower than txt2img, far better output.
-#
-# LOCAL=1 generates through the in-compose sprite-gen service instead of a
-# remote provider, and for entities that is usually what you want. The remote
-# SDXL + pixel-art model draws ground textures beautifully and refuses to draw
-# an isolated object: ask it for one tree and it returns a tileset of trees or
-# a framed gallery card on a checkered backdrop, which no cutout can rescue.
-# sprite-gen asks for an isolated subject on a flat field and keys the
-# background out itself, so its output arrives already transparent and needs
-# no entities-cutout pass. It is sd-turbo on CPU -- about a minute an entity
-# against the remote's five seconds.
+# them). Same FORCE/ONLY/DRY as the tile target. Each entity gets ONE STILL,
+# already cut out by forge-assets, so entities-cutout has nothing left to do.
 # One-time (re-runnable) correction: bring every entity_types.prompt in the
 # database up to the styled form. The creature seeder is DO NOTHING by design,
 # so a seed-file change cannot reach rows that already exist. DRY=1 to preview.
@@ -511,9 +489,8 @@ audio-describe:
 
 entities-generate:
 	$(COMPOSE) exec -T backend node scripts/generate-entity-textures.js \
-		$(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(FORCE),--force) \
-		$(if $(ONLY),--only "$(ONLY)") $(if $(DRY),--dry-run) $(if $(NOPIN),--no-pin) \
-		$(if $(OBJECTS),--objects-only) $(if $(CREATURES),--creatures-only) $(if $(LOCAL),--local) $(if $(CORE),--core)
+		$(if $(FORCE),--force) $(if $(ONLY),--only "$(ONLY)") $(if $(DRY),--dry-run) \
+		$(if $(OBJECTS),--objects-only) $(if $(CREATURES),--creatures-only)
 
 entities-export:
 	$(MAKE) art-export KIND=entity

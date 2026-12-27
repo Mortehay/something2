@@ -69,7 +69,7 @@ export function ProviderPinField({ value, onChange }) {
   return (
     <div style={{ marginBottom: '0.75rem' }}>
       <label style={{ display: 'block', fontSize: '1.1rem', color: 'var(--s2-accent)', marginBottom: '0.25rem' }}>
-        Generation service
+        Animation service
       </label>
       <select
         value={value}
@@ -87,8 +87,8 @@ export function ProviderPinField({ value, onChange }) {
         )}
       </select>
       <div style={{ fontSize: '1rem', opacity: 0.6, marginTop: '0.25rem' }}>
-        Saved with this type: every generation for it uses this service unless the
-        generation panel overrides it for one job.
+        Saved with this type and used only for animations. Still pictures always come
+        from Forge Assets.
       </div>
     </div>
   );

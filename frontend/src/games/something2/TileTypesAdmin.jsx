@@ -10,6 +10,7 @@ import { ProviderPinField, pinToSelectValue, selectValueToPin } from './Provider
 import { validateTileType } from './catalogValidation.js';
 import { entityTypesReferencingTile } from './catalogReferences.js';
 import { withOptionalBiome, withOptionalProvider } from './generationJobPayload.js';
+import ForgeStyleNote from './ForgeStyleNote.jsx';
 import { ProviderChoice, ProviderAnimationNote } from './ProviderChoice.jsx';
 import BulkRegenerateButton from './BulkRegenerateButton.jsx';
 import AdminLoading from './AdminLoading.jsx';
@@ -329,7 +330,7 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
           { tile_type: tile.name, base_prompt: tile.prompt || tile.name, frames: which === 'animated' ? 4 : 1 },
           biome,
         ),
-        provider,
+        which === 'animated' ? provider : '',
       ),
       { onSuccess: (data) => setJobId(data.job_id) }
     );
@@ -378,9 +379,10 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
           {biomes.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}
         </select>
         <div style={{ fontSize: '1rem', opacity: 0.6, marginTop: '0.25rem' }}>
-          Steers the generated art toward that biome's palette, style and exclusions.
+          Adds that biome's colours and leaves out what does not belong there.
         </div>
       </div>
+      <ForgeStyleNote />
       <ProviderChoice value={provider} onChange={setProvider} />
       <ProviderAnimationNote provider={provider} />
       <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -397,6 +399,7 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
         <div style={{ marginTop: '0.75rem', fontSize: '1.1rem' }}>
           {status && status !== 'done' && status !== 'error' && <span>Generating… ({job?.progress?.done ?? 0}/{job?.progress?.total ?? 0})</span>}
           {status === 'error' && <span style={{ color: 'var(--s2-danger)' }}>Generation failed: {job?.error}</span>}
+          {status === 'done' && result?.warning && <div style={{ color: 'var(--s2-warning)' }}>Check before approving: {result.warning}</div>}
           {status === 'done' && result && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginTop: '0.5rem' }}>
               {previewUrl && <img src={previewUrl} alt="preview" style={{ width: 64, height: 64, imageRendering: 'pixelated', background: 'var(--s2-bg)', borderRadius: 6 }} />}

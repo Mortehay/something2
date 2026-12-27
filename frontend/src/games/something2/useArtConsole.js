@@ -312,11 +312,11 @@ async function post(path, body) {
 export function useEnqueueArt() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ byKind, backend, providerId, forcePrompt }) => enqueueByKind(
+    mutationFn: async ({ byKind, forcePrompt }) => enqueueByKind(
       byKind,
       async (kind, keys) => {
         const { res, json } = await post('/api/art-jobs', {
-          kind, keys, backend, provider_id: providerId, force_prompt: forcePrompt === true,
+          kind, keys, force_prompt: forcePrompt === true,
         });
         if (!res.ok) throw new Error(json.error || `Failed to queue ${kind}`);
         return json;

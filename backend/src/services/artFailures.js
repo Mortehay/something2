@@ -35,6 +35,7 @@ const KINDS = {
   AUTH: 'auth',
   CONTENT_CUTOUT: 'content_cutout',
   CONTENT_UNKEYED: 'content_unkeyed',
+  CONTENT_CHECK: 'content_check',
   CONFIG: 'config',
   UNKNOWN: 'unknown',
 };
@@ -43,6 +44,31 @@ const KINDS = {
 // ones. `answered 5` would otherwise swallow the CUDA and dtype cases, and the
 // size refusal (a 400 we generate ourselves) would fall through to unknown.
 const RULES = [
+  {
+    kind: KINDS.AUTH,
+    match: (e) => /Forge Assets (refused our token|is not set up)/.test(e),
+    label: 'Forge Assets refused the game',
+    detail: 'Check FORGE_ASSETS_URL and FORGE_ASSETS_TOKEN; the Forge Assets tab shows whether it is connected.',
+    action: 'fix_config',
+    retryable: true,
+  },
+  {
+    kind: KINDS.UNREACHABLE,
+    match: (e) => /Forge Assets (did not answer|has a problem|is still busy)/.test(e),
+    label: 'Forge Assets is not answering',
+    detail: 'The asset computer is off, restarting or busy. Safe to requeue once the Forge Assets tab says Connected.',
+    action: 'requeue',
+    retryable: true,
+  },
+  {
+    kind: KINDS.CONTENT_CHECK,
+    match: (e) => /Forge Assets (found a problem in the picture|did not remove the background|sent a)/.test(e),
+    label: 'Picture did not pass the check',
+    detail: 'The picture was made but is not usable, for example the subject is cut off at the edge. '
+      + 'A plain retry gives the SAME picture, because the seed is derived from the subject.',
+    action: 'reseed',
+    retryable: false,
+  },
   {
     kind: KINDS.CONTENT_CUTOUT,
     // Deliberately narrow. Another 422 is a different problem and must not
@@ -169,7 +195,7 @@ function classify(lastError) {
 // come before the long list that will fix itself on the next requeue. A
 // hundred provider faults scrolling above the one subject that needs thought
 // is how the actionable item gets missed.
-const ORDER = [KINDS.AUTH, KINDS.CONFIG, KINDS.CONTENT_CUTOUT, KINDS.CONTENT_UNKEYED, KINDS.UNKNOWN,
+const ORDER = [KINDS.AUTH, KINDS.CONFIG, KINDS.CONTENT_CUTOUT, KINDS.CONTENT_UNKEYED, KINDS.CONTENT_CHECK, KINDS.UNKNOWN,
   KINDS.GATEWAY_BUSY, KINDS.UNREACHABLE, KINDS.PROVIDER_FAULT];
 
 function groupFailures(rows) {
