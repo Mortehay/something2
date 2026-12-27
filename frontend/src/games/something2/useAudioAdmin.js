@@ -225,9 +225,9 @@ export function uploadParams({
   return params;
 }
 
-// Sends the raw file with Content-Type: audio/ogg, overriding authHeaders()'s
+// Sends the raw file; the server reads its format from the bytes. Overrides authHeaders()'s
 // default application/json -- the backend route parses the body with
-// express.raw({ type: 'audio/ogg' }), so a JSON content type here would leave
+// express.raw, so a JSON content type here would leave
 // req.body empty and the upload would 400.
 export function useUploadAudio() {
   const qc = useQueryClient();
@@ -240,7 +240,7 @@ export function useUploadAudio() {
       });
       const res = await apiFetch(`${API_URL}/api/audio/admin/upload?${params}`, {
         method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'audio/ogg' },
+        headers: { ...authHeaders(), 'Content-Type': 'application/octet-stream' },
         body: file,
       });
       const json = await res.json().catch(() => ({}));

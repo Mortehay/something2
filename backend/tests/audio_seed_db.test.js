@@ -101,7 +101,7 @@ test('audio export/seed round trip', { skip }, async (t) => {
     const worldLabel = `World Theme ${tag}`;
     const biomeLabel = `Biome Amb ${tag}`;
     const worldClipKey = `audio/music/rmt_${tag}_world.ogg`;
-    const biomeClipKey = `audio/ambience/rmt_${tag}_biome.ogg`;
+    const biomeClipKey = `audio/ambience/rmt_${tag}_biome.webm`;
     const unboundClipKey = `audio/sfx/rmt_${tag}_unbound.ogg`;
 
     const worldClipId = await insertClip({ kind: 'music', label: worldLabel, storageKey: worldClipKey });
@@ -143,7 +143,7 @@ test('audio export/seed round trip', { skip }, async (t) => {
       worldFile = byId[worldClipId].file;
       biomeFile = byId[biomeClipId].file;
       assert.strictEqual(worldFile, `music/${safeName(worldLabel)}-${worldClipId.slice(0, 8)}.ogg`);
-      assert.strictEqual(biomeFile, `ambience/${safeName(biomeLabel)}-${biomeClipId.slice(0, 8)}.ogg`);
+      assert.strictEqual(biomeFile, `ambience/${safeName(biomeLabel)}-${biomeClipId.slice(0, 8)}.webm`);
       assert.ok(fs.existsSync(path.join(root, worldFile)));
       assert.ok(fs.existsSync(path.join(root, biomeFile)));
       assert.ok(!clips.some((c) => c.label.startsWith('Unbound')), 'the unbound clip is absent');
@@ -177,7 +177,7 @@ test('audio export/seed round trip', { skip }, async (t) => {
       assert.ok(r.bindings.missingSubject[0].includes(worldName));
 
       assert.ok(store.puts.some((p) => p.key === `audio/music/${worldClipId}.ogg`));
-      assert.ok(store.puts.some((p) => p.key === `audio/ambience/${biomeClipId}.ogg`));
+      assert.ok(store.puts.some((p) => p.key === `audio/ambience/${biomeClipId}.webm`));
 
       const rows = await pool.query(
         'SELECT id, source FROM audio_clips WHERE id = ANY($1) ORDER BY id', [[worldClipId, biomeClipId]],
@@ -202,7 +202,7 @@ test('audio export/seed round trip', { skip }, async (t) => {
 
     await t.test('a row whose object is gone from the store is re-uploaded; a row with its object is not (SOMET-722)', async () => {
       // The storage volume was lost: the rows say "present" but the bytes are 404.
-      const gone = `audio/ambience/${biomeClipId}.ogg`;
+      const gone = `audio/ambience/${biomeClipId}.webm`;
       store.objects.delete(gone);
       const before = store.puts.length;
       const r = await seedAudio({

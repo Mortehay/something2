@@ -4,6 +4,7 @@
 // caller inside a transaction can pass its client.
 const crypto = require('node:crypto');
 const assetStore = require('./assetStore');
+const { audioFormat, AUDIO_TYPES } = require('./audioInfo');
 const { readObject } = require('./artSeed.js');
 const {
   SUBJECT_KINDS, GLOBAL_SUBJECT_KINDS, MAX_SUBJECT_KEY, isKnownKind, slotKind, isKnownSlot, existingSubjects, subjectExists, slotNamesFor,
@@ -22,8 +23,9 @@ const MAX_MISSES_PER_POST = 200;
 // the object key is known before any row exists.
 async function uploadClipObject(c, { store = assetStore } = {}) {
   const id = crypto.randomUUID();
-  const key = `audio/${c.kind}/${id}.ogg`;
-  await store.putObject(key, c.buffer, 'audio/ogg');
+  const format = audioFormat(c.buffer) || 'ogg';
+  const key = `audio/${c.kind}/${id}.${format}`;
+  await store.putObject(key, c.buffer, AUDIO_TYPES[format]);
   return { id, key };
 }
 

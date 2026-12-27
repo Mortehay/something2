@@ -209,6 +209,7 @@ const forgeRoutes = require('./api/forgeRoutes.js');
 const { ForgeError, fromEnv: forgeClientFromEnv } = require('./services/forgeClient.js');
 const forgeClient = forgeClientFromEnv();
 const { createForgeJobs, ForgeJobError } = require('./services/forgeJobs.js');
+const { audioExt, AUDIO_TYPES } = require('./services/audioInfo.js');
 const { createForgeImages, isForgeJobId, JOB_PREFIX: FORGE_JOB_PREFIX } = require('./services/forgeImages.js');
 const forgePrompt = require('./services/forgePrompt.js');
 const imageVariantRoutes = require('./api/imageVariantRoutes.js');
@@ -3907,7 +3908,7 @@ app.get('/api/assets/*', async (req, res) => {
     const stream = await assetStore.getObjectStream(key);
     if (/\.png$/i.test(key)) res.type('image/png');
     else if (/\.json$/i.test(key)) res.type('application/json');
-    else if (/\.ogg$/i.test(key)) res.type('audio/ogg');
+    else if (/\.(ogg|webm|m4a)$/i.test(key)) res.type(AUDIO_TYPES[audioExt(key.toLowerCase())]);
     else if (/\.webp$/i.test(key)) res.type('image/webp');
     res.set('Cache-Control', assetCacheControl(key));
     stream.on('error', () => { if (!res.headersSent) res.status(404).json({ error: 'asset not found' }); });

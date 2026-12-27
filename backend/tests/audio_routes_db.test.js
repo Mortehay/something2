@@ -222,6 +222,17 @@ test('audio routes', { skip }, async (t) => {
     assert.match(bad.body.error, /not an OGG/i);
   });
 
+  await t.test('upload accepts WebM and stores it as WebM, whatever type the browser names', async () => {
+    const webm = fs.readFileSync(path.join(__dirname, 'fixtures/audio/tone.webm'));
+    const q = `subject_kind=world&subject_key=${encodeURIComponent(worldName)}&slot=ambience&label=webm`;
+    const res = await request(app).post(`/api/audio/admin/upload?${q}`).set('Authorization', bearer(admin))
+      .set('Content-Type', 'application/octet-stream').send(webm);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.match(res.body.clip.storage_key, /\.webm$/);
+    assert.ok(Math.abs(res.body.clip.duration_ms - 2000) < 60);
+    assert.equal((await request(app).delete(`/api/audio/admin/clips/${res.body.clip.id}`).set('Authorization', bearer(admin))).status, 200);
+  });
+
   await t.test('admin/subjects reports filled slot counts per subject', async () => {
     // The world has one bound clip in `music` (the generate test above) and
     // one in `ambience` (the upload test above). Bind a SECOND music clip so
@@ -333,11 +344,14 @@ test('audio routes', { skip }, async (t) => {
     assert.equal(rows.rowCount, 0);
   });
 
-  await t.test('.ogg assets are served as audio/ogg', async () => {
+  await t.test('sound files are served with their own type', async () => {
     const { Readable } = require('node:stream');
     assetStore.__setAssetClient({ getObject: async () => Readable.from([OGG]) });
-    const res = await request(app).get('/api/assets/audio/music/x.ogg');
-    assert.equal(res.status, 200);
-    assert.match(res.headers['content-type'], /audio\/ogg/);
+    for (const [ext, type] of [['ogg', 'audio/ogg'], ['webm', 'audio/webm'], ['m4a', 'audio/mp4']]) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await request(app).get(`/api/assets/audio/music/x.${ext}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers['content-type'], type);
+    }
   });
 });

@@ -1,6 +1,6 @@
 // One slot's card in the Audio admin tab (SOMET-590): the clips already bound
 // to it, plus the four ways to add one more (suggest a prompt, generate on
-// the box, upload an .ogg, or reuse one already in the library). Split out of
+// the box, upload a sound file, or reuse one already in the library). Split out of
 // AudioAdmin.jsx so that file stays a layout shell -- this is where the
 // per-slot state (draft prompt, upload file, elapsed generation time) lives.
 import { useEffect, useRef, useState } from 'react';
@@ -603,7 +603,7 @@ function AudioSlotCard({
           </>
         )}
         <Secondary type="button" onClick={() => fileRef.current?.click()} disabled={upload.isPending}>
-          {upload.isPending ? 'Uploading…' : 'Upload .ogg'}
+          {upload.isPending ? 'Uploading…' : 'Upload a sound'}
         </Secondary>
         {canLoop && (
           <InlineLabel title="Upload the clip as a loop (it plays continuously while the player is in range)">
@@ -619,10 +619,10 @@ function AudioSlotCard({
         <input
           ref={fileRef}
           type="file"
-          accept=".ogg,audio/ogg"
+          accept=".ogg,.webm,.m4a"
           onChange={onUpload}
           style={{ display: 'none' }}
-          aria-label={`Upload an .ogg for ${slot}`}
+          aria-label={`Upload a sound for ${slot}`}
         />
         <Secondary type="button" onClick={() => setShowPicker((v) => !v)}>
           {showPicker ? 'Hide library' : '+ From library'}

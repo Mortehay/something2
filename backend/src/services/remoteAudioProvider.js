@@ -7,7 +7,7 @@
 // store what they get without re-checking.
 const { safeFetch, readCapped, readJsonCapped, redactUrl, errorDetail, errorKindTag } = require('./safeFetch');
 const { authHeaders, resolveUrl } = require('./providerDiscovery');
-const { checkClipBuffer, AUDIO_SIZE_CAPS } = require('./oggInfo');
+const { checkClipBuffer, AUDIO_SIZE_CAPS } = require('./audioInfo');
 
 const JSON_CAP = () => Number(process.env.AUDIO_JSON_MAX_BYTES) || 16 * 1024 * 1024; // base64 of an 8 MB clip + info
 const TIMEOUT_MS = () => Number(process.env.AUDIO_GENERATE_TIMEOUT_MS) || 10 * 60 * 1000;

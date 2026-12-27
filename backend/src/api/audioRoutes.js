@@ -15,7 +15,7 @@ const {
 const {
   SUBJECT_KINDS, MAX_SUBJECT_KEY, slotKind, subjectExists, slotNamesFor, cueFor,
 } = require('../services/audioSubjects');
-const { checkClipBuffer } = require('../services/oggInfo');
+const { checkClipBuffer } = require('../services/audioInfo');
 const audioJobQueue = require('../services/audioJobQueue');
 const audioDispatcher = require('../services/audioDispatcher');
 const audioPrompts = require('../services/audioPrompts');
@@ -351,7 +351,7 @@ module.exports = function audioRoutes(pool) {
     } catch (err) { sendError(res, err); }
   });
 
-  router.post('/admin/upload', admin, express.raw({ type: 'audio/ogg', limit: '8mb' }), async (req, res) => {
+  router.post('/admin/upload', admin, express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '8mb' }), async (req, res) => {
     const {
       subject_kind: kind, subject_key: key, slot, label, loopable: loopParam,
     } = req.query;
@@ -369,7 +369,7 @@ module.exports = function audioRoutes(pool) {
         }
         if (clipKind === 'sfx') loopable = loopParam === 'true';
       }
-      if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: 'send the file as Content-Type: audio/ogg' });
+      if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: 'send the sound file as the request body' });
       const checked = checkClipBuffer(req.body, clipKind);
       if (!checked.ok) return res.status(400).json({ error: checked.error });
       // Upload, then clip row + binding in one transaction (spec §2), same

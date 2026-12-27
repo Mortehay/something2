@@ -601,7 +601,7 @@ ledger, is checked by `backend/src/services/oggInfo.js` before it is trusted:
 computed from the last page's granule position, and a size cap -- 8 MB for
 music/ambience, 1 MB for sfx. A clip that fails any check is never stored.
 Checked clips are written to MinIO as OGG Vorbis at
-`audio/<kind>/<clip-id>.ogg`, then bound to a subject slot through
+`audio/<kind>/<clip-id>.<ogg|webm|m4a>`, then bound to a subject slot through
 `audio_clips` / `audio_bindings` -- subjects (a world, a biome, ...) are keyed
 by **name**, not id, so a reseed that renumbers ids doesn't orphan a binding.
 
@@ -841,7 +841,7 @@ nearest combat, which wins over ambient `nearby` sounds. Creature `nearby`
 sounds play every 4-10 s while you are within 8 tiles (at most 4 at once).
 A world point's `nearby` sound plays on the same cadence unless the admin
 marks a clip **Loop**: on that slot card, tick the **Loop** checkbox before
-**Upload .ogg**, or toggle **Loop** on a bound clip's row (only world point
+**Upload a sound** (.ogg, .webm or .m4a), or toggle **Loop** on a bound clip's row (only world point
 `nearby` clips offer it; generated clips start unticked, because a looped
 chime is worse than the cadence). When any clip bound to the point is
 marked Loop, one of the looping clips plays continuously while you are
@@ -893,7 +893,7 @@ make audio-seed KIND=sfx FORCE=1          overwrite clips this machine already h
 of subject names (world/biome names, not slots). Only clips with at least one
 binding are exported -- an unbound clip stays library-only.
 
-Export writes `backend/seeds/audio/{music,ambience,sfx}/<label>-<id8>.ogg`
+Export writes `backend/seeds/audio/{music,ambience,sfx}/<label>-<id8>.<ogg|webm|m4a>`
 plus `clips.json` and `bindings.json` at `backend/seeds/audio/`. A `KIND`- or
 `ONLY`-scoped export merges into the existing manifests rather than
 truncating them -- it has only seen the kinds/subjects it queried, so
@@ -902,7 +902,7 @@ entries outside that scope are left as they were.
 Seed reads those manifests and `backend/seeds/sync/audio.json` (what the
 Seed/Export tab commits), so a clip, binding or prompt named in either is
 seeded; the sync file wins for one in both. A run scoped by `KIND` or `ONLY`
-adds no prompt slot that only the sync file names. It also counts `.ogg` files that
+adds no prompt slot that only the sync file names. It also counts sound files that
 neither names (`N files not listed`), which it cannot seed.
 
 Clip ids are preserved across an export/seed round trip, so re-seeding an

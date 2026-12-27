@@ -119,7 +119,7 @@ const SPRITE = { atlas_key: 'sx/atlas.png', manifest_key: 'sx/man.json', static_
 const SOURCE = {
   'sx/tile.png': TILE, 'sx/atlas.png': ATLAS, 'sx/man.json': MANIFEST, 'sx/icon.png': ICON, 'sx/skill.png': SKILL,
   'sx/fx.png': FX, 'sx/aura.png': AURA,
-  'sx/look.png': LOOK, 'sx/look_atlas.png': LOOK_ATLAS, 'sx/look_man.json': LOOK_MANIFEST, 'sx/hit.ogg': HIT, 'sx/theme.ogg': THEME,
+  'sx/look.png': LOOK, 'sx/look_atlas.png': LOOK_ATLAS, 'sx/look_man.json': LOOK_MANIFEST, 'sx/hit.ogg': HIT, 'sx/theme.webm': THEME,
 };
 
 // Fake object store (art_seed_policy.test.js pattern).
@@ -208,7 +208,7 @@ async function seedFixture(pool) {
      VALUES ($1, $2, $3, $4, 1200, 'generated', $5) RETURNING id`,
     [kind, label, key, bytes ? bytes.length : 1, bytes ? sha1(bytes) : sha1(Buffer.from(label))])).id;
   const hit = await clip('sfx', 'sx_aa_hit', 'sx/hit.ogg', HIT);
-  const theme = await clip('music', 'sx_aa_theme', 'sx/theme.ogg', THEME);
+  const theme = await clip('music', 'sx_aa_theme', 'sx/theme.webm', THEME);
   await clip('sfx', 'sx_aa_loose', 'sx/loose.ogg', null); // unbound: never exported (not even in the store)
   await pool.query(`INSERT INTO audio_bindings (subject_kind, subject_key, slot, clip_id, volume) VALUES
     ('entity', 'sx_aa_ent', 'hit', $1, 0.5), ('world', 'sx_aa_world', 'music', $2, 1)`, [hit, theme]);
@@ -319,6 +319,7 @@ dbTest('art and audio round trip byte-identical', async (t, pool, { root, store 
   assert.deepStrictEqual(clips.map((r) => r.label).sort(), ['sx_aa_hit', 'sx_aa_theme'], 'the unbound clip stays here');
   const hit = clips.find((r) => r.label === 'sx_aa_hit');
   assert.deepStrictEqual(hit.storage_key, { file: `audio/sfx/sx_aa_hit-${hit.sync_uuid.slice(0, 8)}.ogg`, sha1: sha1(HIT) });
+  assert.match(clips.find((r) => r.label === 'sx_aa_theme').storage_key.file, /\.webm$/, 'a WebM clip keeps its type');
   assert.ok(!('id' in hit));
   const binding = audio.audio_bindings.find((r) => r.subject_key === 'sx_aa_ent');
   assert.strictEqual(binding.clip_id, hit.sync_uuid, 'binding ref travels as the clip uuid');

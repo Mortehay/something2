@@ -29,6 +29,7 @@ const path = require('path');
 const { matchOwner, readObject, safeName } = require('./artSeed.js');
 const { existingSubjects } = require('./audioSubjects.js');
 const { sha1Of } = require('./audioLibrary.js');
+const { audioExt, AUDIO_TYPES } = require('./audioInfo.js');
 const audioPrompts = require('./audioPrompts');
 
 const AUDIO_SEEDS_ROOT = path.resolve(__dirname, '../../seeds/audio');
@@ -51,7 +52,7 @@ function bindingKey(b) {
 
 const promptKey = (p) => `${p.subject_kind}\u0000${p.subject_key}\u0000${p.slot}`;
 
-// SOMET-722. The Seed/Export tab commits the .ogg files and seeds/sync/audio.json, and does not touch clips.json,
+// SOMET-722. The Seed/Export tab commits the sound files and seeds/sync/audio.json, and does not touch clips.json,
 // bindings.json or prompts.json, so those three alone are an incomplete list: the Orange Pi got 4,944 of 7,202 sounds
 // and nothing said so, because a clip no list names cannot be counted as missing. So read both, as a union.
 // The sync row wins for the same clip, binding or prompt, because the tab is the export in use and never updates the
@@ -82,13 +83,13 @@ function audioSeedLists({ root = AUDIO_SEEDS_ROOT, syncFile = defaultSyncFor(roo
   };
 }
 
-// .ogg files of these kinds that no list names. They would never reach a board, so the seed says so.
+// Sound files of these kinds that no list names. They would never reach a board, so the seed says so.
 function unlistedAudioFiles(root, clips, kinds) {
   const listed = new Set(clips.map((c) => c.file));
   return kinds.flatMap((kind) => {
     const dir = path.join(root, kind);
     if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir).filter((f) => f.endsWith('.ogg')).map((f) => `${kind}/${f}`).filter((f) => !listed.has(f));
+    return fs.readdirSync(dir).filter((f) => /\.(ogg|webm|m4a)$/.test(f)).map((f) => `${kind}/${f}`).filter((f) => !listed.has(f));
   });
 }
 
@@ -167,7 +168,7 @@ async function exportAudio({
     for (const r of rows) {
       try {
         const buf = await readObject(store, r.storage_key);
-        const file = `${kind}/${safeName(r.label)}-${r.id.slice(0, 8)}.ogg`;
+        const file = `${kind}/${safeName(r.label)}-${r.id.slice(0, 8)}.${audioExt(r.storage_key)}`;
         const dest = path.join(root, file);
         fs.writeFileSync(dest, buf);
         matchOwner(dest, owner);
@@ -366,9 +367,10 @@ async function seedAudio({
       continue;
     }
     const buffer = fs.readFileSync(file);
-    const key = `audio/${c.kind}/${c.id}.ogg`;
+    const ext = audioExt(c.file);
+    const key = `audio/${c.kind}/${c.id}.${ext}`;
     // eslint-disable-next-line no-await-in-loop
-    await store.putObject(key, buffer, 'audio/ogg');
+    await store.putObject(key, buffer, AUDIO_TYPES[ext]);
     // eslint-disable-next-line no-await-in-loop
     await db.query(
       `INSERT INTO audio_clips (id, kind, label, storage_key, bytes, duration_ms, loopable,

@@ -11,7 +11,7 @@
 // diff's local form) it holds repo files plus content hashes:
 //   image:  { file: '<dir>/<name>.png', sha256 }  (.webp for a WebP object key)
 //   sprite: { atlas: { file, sha256 }, manifest: { file, sha256 }, ...rest }
-//   audio:  { file: '<dir>/<safeName(label)>-<uuid8>.ogg', sha1 }  (from the row alone)
+//   audio:  { file: '<dir>/<safeName(label)>-<uuid8>.<storage_key's extension>', sha1 }  (from the row alone)
 // NULL and '' travel unchanged. Files live under assetsRoot(); `file` is
 // relative to it. A per-PC cache (seed_asset_hashes: object_key -> sha256,
 // file, bytes) translates keys to files with no download at status time; a
@@ -31,6 +31,7 @@ const { buildRefMaps, exportRow } = require('./refs.js');
 const { SyncRefused } = require('./errors.js');
 const { rollback } = require('./txn.js');
 const { safeName, matchOwner, readObject } = require('../artSeed.js');
+const { audioExt, AUDIO_TYPES } = require('../audioInfo.js');
 const { shrinkToEdge } = require('../pngResample.js');
 
 const ASSET_TYPES = ['image', 'sprite', 'audio'];
@@ -92,8 +93,8 @@ function resolveFile(root, file) {
   return abs;
 }
 
-function audioFile(asset, row) {
-  return `${valueOf(asset.dir, row)}/${safeName(row.label)}-${String(row.sync_uuid).slice(0, 8)}.ogg`;
+function audioFile(asset, row, key) {
+  return `${valueOf(asset.dir, row)}/${safeName(row.label)}-${String(row.sync_uuid).slice(0, 8)}.${audioExt(key)}`;
 }
 
 const cachedPart = (key, cache) => {
@@ -126,7 +127,7 @@ function localAssetValue(spec, col, row, cache) {
     if (!isEmpty(manifestKey)) out.manifest = cachedPart(manifestKey, cache);
     return out;
   }
-  return { file: audioFile(asset, row), sha1: row.sha1 === undefined ? null : row.sha1 };
+  return { file: audioFile(asset, row, v), sha1: row.sha1 === undefined ? null : row.sha1 };
 }
 
 // `row` with every asset column in sync-file form.
@@ -406,7 +407,7 @@ async function prepareExportAssets(pool, store, group, { onProgress, signal, ver
           if (!isEmpty(v.manifest_key)) add({ kind: 'cached', key: v.manifest_key, base: `${dir}/${name}.manifest`, ext: 'json' });
         } else if (a.type === 'audio' && typeof v === 'string') {
           if (isEmpty(row.sha1)) sha1Missing.push({ table: spec.table, key: keyText(spec, row), label: row.label });
-          add({ kind: 'audio', key: v, file: audioFile(a, row), sha1: row.sha1 });
+          add({ kind: 'audio', key: v, file: audioFile(a, row, v), sha1: row.sha1 });
         }
       }
     }
@@ -616,7 +617,7 @@ function fileKeyName(file) {
 //  - image / sprite part: `${BUCKET()}/seedsync/<sha256>/<fileKeyName(file)>`
 //    (content-addressed AND file-scoped: two files with the same bytes get
 //    two keys, so each cache entry keeps its own file);
-//  - audio: `audio/<kind>/<sync_uuid>-<sha1 first 8>.ogg` (the clip's old
+//  - audio: `audio/<kind>/<sync_uuid>-<sha1 first 8>.<the file's extension>` (the clip's old
 //    object stays as an orphan).
 // Both are skipped when the object exists. A file that no longer matches its
 // hash refuses 'assets_changed' (re-preview). Outside the lock; checks
@@ -670,8 +671,8 @@ async function uploadGitAssets(store, rows, spec, {
       } else {
         checkCancel(signal);
         const buf = await readChecked(parts[0]);
-        const key = `audio/${row.kind}/${row.sync_uuid}-${parts[0].sha1.slice(0, 8)}.ogg`;
-        await putOnce(key, buf, 'audio/ogg');
+        const key = `audio/${row.kind}/${row.sync_uuid}-${parts[0].sha1.slice(0, 8)}.${audioExt(parts[0].file)}`;
+        await putOnce(key, buf, AUDIO_TYPES[audioExt(parts[0].file)]);
         vals[col] = key;
       }
       progress.done += 1;
