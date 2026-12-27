@@ -38,6 +38,12 @@ Writing prompts is separate: it uses the active **text** provider
   `village`; each sets the tempo, the key and a few words.
 - **Ambience.** 30 s, looped. Styles: `cave`, `forest`, `night`, `rain`, `village_day`.
 
+**The concept's sound style** is added to all of it: *creature voices* to the sounds a
+creature makes itself (hurt, idle, attack, death and the boss slots), *other sounds* to the
+remaining effects and ambience, *music* to music. It is edited per concept in the Forge
+Assets tab and kept in the game's own settings, because a concept at Forge Assets describes
+pictures only. A concept without one gives plain realistic sounds.
+
 The text used is the one typed for this job, else the slot's stored prompt, else (sound
 effects only) the subject's own name. Music and ambience with neither text nor style fail
 with `no prompt`.

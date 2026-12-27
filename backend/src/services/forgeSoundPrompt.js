@@ -2,6 +2,7 @@
 //
 // An sfx slot has a CUE: what happens (a hit, a death). The slot's own text names only the
 // thing that makes the sound ("a heavy iron mace"), so the action and the length come from here.
+// The chosen concept adds its own sound style to all of it: { voices, effects, music }.
 // Music and ambience text is complete; their STYLE adds a few words, and a tempo and key.
 
 const ONE_SHOT = 'realistic sound effect, high quality field recording, full body and natural decay, no music, no speech';
@@ -56,10 +57,14 @@ function join(text, rest) {
 
 const clean = (text) => String(text).trim().replace(/[\s.,;]+$/, '');
 
-function sfxArgs({ cue, source, count, seed }) {
+// The actions a creature makes with its own voice.
+const VOICES = ['hurt', 'idle', 'attack', 'death', 'spawn', 'presence', 'phase', 'enrage'];
+
+function sfxArgs({ cue, source, count, seed, concept = {} }) {
   const c = CUES[cue];
+  const words = [clean(concept[VOICES.includes(cue) ? 'voices' : 'effects'] || ''), c.loop ? LOOPED : ONE_SHOT];
   return {
-    prompt: join(clean(c.text(clean(source).slice(0, 600))), c.loop ? LOOPED : ONE_SHOT),
+    prompt: join(clean(c.text(clean(source).slice(0, 600))), words.filter(Boolean).join(', ')),
     seconds: c.seconds,
     loop: c.loop === true,
     count,
@@ -67,11 +72,11 @@ function sfxArgs({ cue, source, count, seed }) {
   };
 }
 
-function trackArgs({ clipKind, style, text, seed }) {
+function trackArgs({ clipKind, style, text, seed, concept = {} }) {
   const known = Object.hasOwn(STYLES[clipKind], style || '') ? STYLES[clipKind][style] : null;
   const words = known ? known.words : String(style || '').replace(/_/g, ' ');
   const music = clipKind === 'music';
-  const rest = [words, music ? 'instrumental' : LOOPED].filter(Boolean).join(', ');
+  const rest = [words, clean(concept[music ? 'music' : 'effects'] || ''), music ? 'instrumental' : LOOPED].filter(Boolean).join(', ');
   return {
     prompt: text ? join(clean(text), rest) : rest,
     seconds: music ? MUSIC_SECONDS : AMBIENCE_SECONDS,
@@ -83,4 +88,4 @@ function trackArgs({ clipKind, style, text, seed }) {
   };
 }
 
-module.exports = { CUES, STYLES, styleNames, sfxArgs, trackArgs };
+module.exports = { CUES, VOICES, STYLES, styleNames, sfxArgs, trackArgs };

@@ -3,6 +3,7 @@ const defaultLib = require('./audioLibrary');
 const defaultPrompts = require('./audioPrompts');
 const subjects = require('./audioSubjects');
 const { createForgeAudio } = require('./forgeAudio');
+const { getSettings } = require('./gameSettings');
 const { sfxArgs, trackArgs } = require('./forgeSoundPrompt');
 
 // How many variants an sfx slot gets when the job does not say.
@@ -16,17 +17,19 @@ async function requestFor(db, {
   // A stored '' was cleared on purpose, which means "no prompt".
   const stored = own.style || own.text ? null : await prompts.getActive(db, subjectKind, subjectKey, slot);
   const { style: useStyle, text } = stored && stored.text ? stored : own;
+  const settings = await getSettings(db, ['forge_concept', 'forge_sound_styles']);
+  const concept = settings.forge_sound_styles[settings.forge_concept];
   if (clipKind === 'sfx') {
     const cue = await subjects.cueFor(db, subjectKind, subjectKey, slot);
     if (!cue) return { error: 'upload only: this slot has no action to make a sound for' };
     const source = text || subjects.entityPhrase(db, subjectKind, subjectKey, slot);
     const args = sfxArgs({
-      cue: subjects.soundActionFor(subjectKind, slot, cue), source, count: variants || DEFAULT_SFX_VARIANTS, seed,
+      cue: subjects.soundActionFor(subjectKind, slot, cue), source, count: variants || DEFAULT_SFX_VARIANTS, seed, concept,
     });
     return { args, styleOrCue: cue };
   }
   if (!useStyle && !text) return { error: 'no prompt' };
-  return { args: trackArgs({ clipKind, style: useStyle, text, seed }), styleOrCue: useStyle };
+  return { args: trackArgs({ clipKind, style: useStyle, text, seed, concept }), styleOrCue: useStyle };
 }
 
 // -> { ok, clips, bindings, clip, partial?, error? } or forgeAudio's failure shape.

@@ -207,7 +207,7 @@ needDb('every route refuses players and visitors, and nothing reaches the servic
   const { forge, jobs } = setup();
   const { as } = appWith(forge, jobs);
   const routes = [['get', '/status'], ['get', '/concepts'], ['get', '/concepts/anime'], ['post', '/concepts', { title: 'x' }],
-    ['patch', '/concepts/anime', { title: 'x' }], ['put', '/concept', { concept: 'anime' }], ['get', '/jobs'],
+    ['patch', '/concepts/anime', { title: 'x' }], ['put', '/concept', { concept: 'anime' }], ['put', '/concepts/anime/sound', { voices: 'x' }], ['get', '/jobs'],
     ['post', '/jobs/test', {}], ['post', '/jobs/1/cancel', {}], ['get', '/jobs/1/preview']];
   for (const r of routes) {
     await as(player)(...r).expect(403);
@@ -266,4 +266,23 @@ needDb('test picture: made, shown, and only pictures are passed on', async () =>
   await as('get', '/jobs/abc/preview').expect(404);
   const { body } = await as('get', '/jobs').expect(200);
   assert.strictEqual(body.jobs[0].state, 'done');
+});
+
+needDb('a sound style is saved per concept, ready-made ones included, and leaves the others alone', async () => {
+  const { forge, jobs } = setup();
+  const as = appWith(forge, jobs).as(admin);
+  try {
+    const gothic = (await as('get', '/concepts/gothic-horror-in-colour').expect(200)).body.sound;
+    assert.ok(gothic.voices && gothic.effects && gothic.music, 'the game\'s own concept has one from the start');
+    assert.deepStrictEqual((await as('get', '/concepts/anime').expect(200)).body.sound, {});
+    const bright = { voices: 'bright and playful', effects: '', music: '' };
+    await as('put', '/concepts/anime/sound', { voices: 'bright and playful' }).expect(200, { sound: bright });
+    assert.deepStrictEqual((await as('get', '/concepts/anime').expect(200)).body.sound, bright);
+    assert.deepStrictEqual((await as('get', '/concepts/gothic-horror-in-colour').expect(200)).body.sound, gothic);
+    await as('put', '/concepts/nope/sound', { voices: 'x' }).expect(400);
+    await as('put', '/concepts/anime/sound', { voices: 'x'.repeat(201) }).expect(400);
+    await as('put', '/concepts/anime/sound', { voices: 5 }).expect(400);
+  } finally {
+    await pool.query("DELETE FROM game_settings WHERE key = 'forge_sound_styles'");
+  }
 });

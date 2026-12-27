@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { DEFAULTS, getSetting, getSettings, setSetting } = require('../src/services/gameSettings.js');
+const { DEFAULTS, assertValid, getSetting, getSettings, setSetting } = require('../src/services/gameSettings.js');
 
 // A pool that records every call and answers every SELECT with zero rows, so
 // "the default came back" is provably the fallback path and not a row that
@@ -19,7 +19,7 @@ function emptyPool() {
 test('DEFAULTS carries exactly the keys the designs specify, with the specified values', () => {
   assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), [
     'amber_after_ready_seconds', 'amber_max_seconds',
-    'buff_visual_main_opacity', 'buff_visual_other_opacity', 'forge_concept',
+    'buff_visual_main_opacity', 'buff_visual_other_opacity', 'forge_concept', 'forge_sound_styles',
     'ground_item_ttl_seconds', 'image_auto_shrink', 'passive_points_per_level', 'rarity_weights', 'respec_base_gold',
   ]);
   assert.strictEqual(DEFAULTS.passive_points_per_level, 1);
@@ -55,7 +55,7 @@ test('getSettings with no key list returns every known key', async () => {
   const bundle = await getSettings(emptyPool());
   assert.deepStrictEqual(Object.keys(bundle).sort(), [
     'amber_after_ready_seconds', 'amber_max_seconds',
-    'buff_visual_main_opacity', 'buff_visual_other_opacity', 'forge_concept',
+    'buff_visual_main_opacity', 'buff_visual_other_opacity', 'forge_concept', 'forge_sound_styles',
     'ground_item_ttl_seconds', 'image_auto_shrink', 'passive_points_per_level', 'rarity_weights', 'respec_base_gold',
   ]);
   assert.strictEqual(bundle.respec_base_gold, 50);
@@ -154,4 +154,13 @@ test('no settings key touches the XP curve, which stays in progressionConstants.
 test('the retired RESPEC_BASE constant still matches the live setting default', () => {
   const C = require('../src/services/progressionConstants.js');
   assert.strictEqual(DEFAULTS.respec_base_gold, C.RESPEC_BASE);
+});
+
+test('forge_sound_styles takes short texts per concept and nothing else', () => {
+  const ok = (v) => assertValid('forge_sound_styles', v);
+  ok({}); ok({ anime: {} }); ok({ anime: { voices: 'bright', effects: '', music: 'x'.repeat(200) } });
+  for (const v of [null, [], 'x', { 'Bad Id': {} }, { anime: 'x' }, { anime: { voices: 5 } },
+    { anime: { volume: 'x' } }, { anime: { music: 'x'.repeat(201) } }]) {
+    assert.throws(() => ok(v), (e) => e.status === 400, JSON.stringify(v));
+  }
 });

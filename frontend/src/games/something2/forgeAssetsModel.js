@@ -7,6 +7,15 @@ export const CONCEPT_FIELDS = [
   { key: 'models', label: '3D models', help: 'Used for 3D models instead of the picture style.' },
 ];
 
+// What a concept sounds like. Kept by the game: Forge Assets' concepts describe pictures only.
+export const SOUND_FIELDS = [
+  { key: 'voices', label: 'Creature voices', help: 'Cries, growls, roars and deaths.' },
+  { key: 'effects', label: 'Other sounds', help: 'Hits, swings, spells and ambience.' },
+  { key: 'music', label: 'Music', help: 'Added to the music style of each world.' },
+];
+export const MAX_SOUND_STYLE = 200;
+export const soundDraft = (sound) => Object.fromEntries(SOUND_FIELDS.map(({ key }) => [key, sound?.[key] || '']));
+
 const OPEN = ['sending', 'queued', 'running', 'processing'];
 const LABELS = {
   sending: 'Sending', queued: 'Waiting', running: 'Being made', processing: 'Finishing',

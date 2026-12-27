@@ -24,12 +24,26 @@ const DEFAULTS = Object.freeze({
   image_auto_shrink: true,
   // Forge Assets: the concept (rendering style) sent with every request.
   forge_concept: 'gothic-horror-in-colour',
+  // What a concept sounds like, by concept id. Forge Assets' concepts describe pictures only.
+  forge_sound_styles: {
+    'gothic-horror-in-colour': {
+      voices: 'dark gothic horror creature, guttural unearthly voice, eerie and menacing',
+      effects: 'dark gothic horror mood, heavy and ominous',
+      music: 'dark gothic fantasy mood, haunting undertone',
+    },
+  },
   rarity_weights: [
     { item_level: 1, white: 90, blue: 9, yellow: 1, foxy: 0 },
     { item_level: 50, white: 70, blue: 21, yellow: 8, foxy: 1 },
     { item_level: 150, white: 45, blue: 30, yellow: 20, foxy: 5 },
   ],
 });
+
+const SOUND_STYLE_TEXTS = ['voices', 'effects', 'music'];
+const MAX_SOUND_STYLE = 200;
+const CONCEPT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const isConceptId = (v) => typeof v === 'string' && v.length <= 64 && CONCEPT_ID.test(v);
+const isPlain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 const RARITIES = ['white', 'blue', 'yellow', 'foxy'];
 
@@ -72,9 +86,14 @@ function assertValid(key, value) {
   if (key === 'image_auto_shrink' && typeof value !== 'boolean') {
     throw bad('image_auto_shrink must be true or false');
   }
-  if (key === 'forge_concept'
-    && !(typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value))) {
+  if (key === 'forge_concept' && !isConceptId(value)) {
     throw bad('forge_concept must be a concept id, like gothic-horror-in-colour');
+  }
+  if (key === 'forge_sound_styles') {
+    const ok = isPlain(value) && Object.entries(value).every(([id, style]) => isConceptId(id) && isPlain(style)
+      && Object.entries(style).every(([k, text]) => SOUND_STYLE_TEXTS.includes(k)
+        && typeof text === 'string' && text.length <= MAX_SOUND_STYLE));
+    if (!ok) throw bad(`A sound style has ${SOUND_STYLE_TEXTS.join(', ')}: texts of at most ${MAX_SOUND_STYLE} characters.`);
   }
   if (key === 'rarity_weights') {
     if (!Array.isArray(value) || value.length === 0) {

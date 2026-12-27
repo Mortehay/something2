@@ -63,7 +63,7 @@ test('generation reads the stored prompt', { skip }, async (t) => {
     await prompts.save(pool, 'world', tag, 'music', { style: 'medieval_fantasy', text: 'stored lute theme' });
     let [r, sent] = await run({ seed: 3 });
     assert.equal(r.ok, true, r.error);
-    assert.match(sent.prompt, /^stored lute theme, medieval fantasy/);
+    assert.match(sent.prompt, /^stored lute theme, medieval fantasy.*, dark gothic fantasy mood/, 'the chosen concept colours it');
     assert.deepEqual([sent.tool, sent.bpm, sent.loop, sent.seed], ['generate_music', 92, false, 3]);
     assert.deepEqual([r.clip.style_or_cue, r.clip.prompt, r.binding?.subject_key ?? r.bindings[0].subject_key], ['medieval_fantasy', sent.prompt, tag]);
 
@@ -88,7 +88,7 @@ test('generation reads the stored prompt', { skip }, async (t) => {
     await prompts.save(pool, 'creature', creature, 'hurt', { text: 'a mossy swamp beast' });
     [r, sent] = await run(hurt);
     assert.equal(r.ok, true, r.error);
-    assert.match(sent.prompt, /^short pained cry of a mossy swamp beast as it is struck/);
+    assert.match(sent.prompt, /^short pained cry of a mossy swamp beast as it is struck, dark gothic horror creature/);
     assert.deepEqual([sent.count, r.clips.length, sent.loop], [3, 3, false], 'three variants unless the job says');
     assert.equal(r.clip.style_or_cue, 'hit');
 

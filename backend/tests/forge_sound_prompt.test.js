@@ -1,7 +1,7 @@
 // What the game asks forge-assets for, per kind of sound.
 const test = require('node:test');
 const assert = require('node:assert');
-const { CUES, STYLES, styleNames, sfxArgs, trackArgs } = require('../src/services/forgeSoundPrompt.js');
+const { CUES, VOICES, STYLES, styleNames, sfxArgs, trackArgs } = require('../src/services/forgeSoundPrompt.js');
 const { SUBJECT_KINDS, soundActionFor, skillCues } = require('../src/services/audioSubjects.js');
 
 test('every action a slot can name has its own words and length', async () => {
@@ -63,5 +63,20 @@ test('a style stored long ago that is not one of ours becomes plain words', () =
     const a = trackArgs({ clipKind: 'music', style, text: 'low drums' });
     assert.equal(a.prompt, `low drums, ${style.replace('_', ' ')}, instrumental`);
     assert.equal('bpm' in a, false);
+  }
+});
+
+test('the concept colours every sound: its voices only where a creature uses its voice', () => {
+  const concept = { voices: 'GUTTURAL.', effects: 'OMINOUS', music: 'HAUNTING' };
+  for (const cue of Object.keys(CUES)) {
+    const { prompt } = sfxArgs({ cue, source: 'x '.repeat(900), count: 1, concept });
+    assert.deepEqual([/, GUTTURAL, /.test(prompt), /, OMINOUS, /.test(prompt)], [VOICES.includes(cue), !VOICES.includes(cue)], cue);
+    assert.ok(prompt.length <= 1000, cue);
+  }
+  assert.deepEqual(VOICES.filter((c) => !CUES[c]), []);
+  assert.match(trackArgs({ clipKind: 'music', style: 'tavern', text: 'a jig', concept }).prompt, /acoustic instruments, HAUNTING, instrumental$/);
+  assert.match(trackArgs({ clipKind: 'ambience', style: 'cave', text: '', concept }).prompt, /cave, OMINOUS, steady/);
+  for (const none of [undefined, {}, { voices: '', effects: '', music: '' }]) {
+    assert.doesNotMatch(sfxArgs({ cue: 'hit', source: 'a mace', count: 1, concept: none }).prompt, /, ,/);
   }
 });

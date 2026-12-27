@@ -45,6 +45,9 @@ export const useSaveConcept = () => useForgeMutation(
   ({ id, draft }) => (id ? call(`/concepts/${encodeURIComponent(id)}`, 'PATCH', draft) : call('/concepts', 'POST', draft)),
   () => 'Concept saved',
 );
+export const useSaveSoundStyle = () => useForgeMutation(
+  ({ id, draft }) => call(`/concepts/${encodeURIComponent(id)}/sound`, 'PUT', draft), () => 'Sound style saved',
+);
 export const useTestPicture = () => useForgeMutation((payload) => call('/jobs/test', 'POST', payload));
 export const useCancelJob = () => useForgeMutation((id) => call(`/jobs/${id}/cancel`, 'POST', {}));
 

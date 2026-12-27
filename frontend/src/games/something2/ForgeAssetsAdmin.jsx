@@ -6,10 +6,10 @@ import { Badge, Muted, Btn, fmtTime } from './seedUi.jsx';
 import AdminLoading from './AdminLoading.jsx';
 import {
   useCancelJob, useChooseConcept, useForgeConcept, useForgeConcepts, useForgeJobs, useForgeStatus,
-  useJobPicture, useSaveConcept, useTestPicture,
+  useJobPicture, useSaveConcept, useSaveSoundStyle, useTestPicture,
 } from './useForgeAssets.js';
 import {
-  CONCEPT_FIELDS, canCancel, draftError, draftFrom, groupConcepts, jobLabel, jobTone, progressText, statusText,
+  CONCEPT_FIELDS, MAX_SOUND_STYLE, SOUND_FIELDS, canCancel, draftError, draftFrom, groupConcepts, jobLabel, jobTone, progressText, soundDraft, statusText,
 } from './forgeAssetsModel.js';
 
 const Page = styled.div`
@@ -84,6 +84,39 @@ function ConceptForm({ id, initial, onClose }) {
   );
 }
 
+function SoundStyle({ id, sound }) {
+  const [draft, setDraft] = useState(null);
+  const save = useSaveSoundStyle();
+  if (!draft) {
+    const filled = SOUND_FIELDS.filter((f) => sound?.[f.key]);
+    return (
+      <div>
+        <Row><h3>Sound style</h3><Btn onClick={() => setDraft(soundDraft(sound))}>Edit sound style</Btn></Row>
+        {filled.length === 0 && <Muted>None yet: sounds are made plain and realistic, without this concept&apos;s mood.</Muted>}
+        <Texts>{filled.map((f) => <div key={f.key}><dt>{f.label}</dt><dd>{sound[f.key]}</dd></div>)}</Texts>
+      </div>
+    );
+  }
+  const submit = (e) => {
+    e.preventDefault();
+    save.mutate({ id, draft }, { onSuccess: () => setDraft(null) });
+  };
+  return (
+    <Form onSubmit={submit}>
+      <h3>Sound style</h3>
+      {SOUND_FIELDS.map((f) => (
+        <label key={f.key}>{f.label}<Muted>{f.help}</Muted>
+          <input value={draft[f.key]} maxLength={MAX_SOUND_STYLE} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
+        </label>
+      ))}
+      <Row>
+        <Btn type="submit" $primary disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save sound style'}</Btn>
+        <Btn type="button" onClick={() => setDraft(null)}>Close without saving</Btn>
+      </Row>
+    </Form>
+  );
+}
+
 function ConceptDetail({ id, preset, chosen }) {
   const { data, isLoading, error } = useForgeConcept(id);
   const [form, setForm] = useState(null);
@@ -106,6 +139,7 @@ function ConceptDetail({ id, preset, chosen }) {
           <div key={f.key}><dt>{f.label}</dt><dd>{data[f.key]}</dd></div>
         ))}
       </Texts>
+      <SoundStyle id={id} sound={data.sound} />
     </div>
   );
 }

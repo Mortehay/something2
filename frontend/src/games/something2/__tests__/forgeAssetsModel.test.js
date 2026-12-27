@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  CONCEPT_FIELDS, canCancel, draftError, draftFrom, groupConcepts, isOpen, jobLabel, pollEvery, progressText, statusText,
+  CONCEPT_FIELDS, canCancel, draftError, draftFrom, groupConcepts, isOpen, jobLabel, pollEvery, progressText, soundDraft, statusText,
 } from '../forgeAssetsModel.js';
 
 describe('forgeAssetsModel', () => {
@@ -20,6 +20,10 @@ describe('forgeAssetsModel', () => {
     expect(progressText({ state: 'running', progress: { done: 0, total: 1 } })).toBe('');
     expect(progressText({ state: 'done', progress: { done: 4, total: 4 } })).toBe('');
     expect(progressText({ state: 'queued', progress: null })).toBe('');
+  });
+  it('a sound draft has all three texts, empty when the concept has none', () => {
+    expect(soundDraft(undefined)).toEqual({ voices: '', effects: '', music: '' });
+    expect(soundDraft({ voices: 'low' })).toEqual({ voices: 'low', effects: '', music: '' });
   });
   it('labels every state', () => {
     for (const s of ['sending', 'queued', 'running', 'processing', 'done', 'failed', 'cancelled']) expect(jobLabel(s)).not.toBe('Unknown');

@@ -82,7 +82,8 @@ function forgeRoutes(pool, { client = fromEnv(), jobs = createForgeJobs({ pool, 
   }));
 
   router.get('/concepts/:id', handler(async (req, res) => {
-    res.json(await client.call('concept_get', { concept: req.params.id }));
+    const [concept, styles] = await Promise.all([client.call('concept_get', { concept: req.params.id }), getSetting(pool, 'forge_sound_styles')]);
+    res.json({ ...concept, sound: styles[concept.id] || {} });
   }));
 
   router.post('/concepts', handler(async (req, res) => {
@@ -95,6 +96,14 @@ function forgeRoutes(pool, { client = fromEnv(), jobs = createForgeJobs({ pool, 
     const { value, error } = readConcept(req.body, { titleRequired: false });
     if (error) return res.status(400).json({ error });
     return res.json(await client.call('concept_update', { ...value, concept: req.params.id }));
+  }));
+
+  // Kept by the game, so ready-made concepts can have one too.
+  router.put('/concepts/:id/sound', handler(async (req, res) => {
+    const { id } = await client.call('concept_get', { concept: req.params.id });
+    const { voices = '', effects = '', music = '' } = req.body || {};
+    const styles = { ...await getSetting(pool, 'forge_sound_styles'), [id]: { voices, effects, music } };
+    return res.json({ sound: (await setSetting(pool, 'forge_sound_styles', styles)).value[id] });
   }));
 
   router.put('/concept', handler(async (req, res) => {
