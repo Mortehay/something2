@@ -14,6 +14,7 @@ const { GROUPS, tableSpecs } = require('./registry.js');
 const EXCLUDED = {
   // machine-local job / history / queue state
   art_jobs: 'machine-local art job queue',
+  forge_jobs: 'machine-local record of work sent to forge-assets',
   art_generations: 'machine-local generation history',
   sprite_sets: 'machine-local sprite job queue; approved atlases travel in the sprite columns (art group)',
   sprite_concepts: 'machine-local kept concept images; box paths are valid only for the box that drew them',
