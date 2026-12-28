@@ -8,7 +8,8 @@ const { resolveEffectName, momentForAttack, blockedImpact } = require('./vfx.js'
 const { attackLift, bodyLift } = require('./attackOrigin.js');
 const { ProjectileSim } = require('./projectiles');
 const {
-  weaponUse, weaponHit, creatureUse, creatureHurt, creatureSkillSfx, skillUse, skillAttackKind, attackKindOf, pushSfxEvent,
+  weaponUse, weaponHit, creatureUse, creatureHurt, creatureSkillSfx, skillUse, skillAttackKind, attackKindOf,
+  playerDeath, pushSfxEvent,
 } = require('./sfxEvents.js');
 const { applyDamageWithEffects, drainMana, playerKey } = require('./damage');
 const triggers = require('./triggers');
@@ -2421,6 +2422,7 @@ class World {
         // be moved to, would pick the village nearest their JOIN point and
         // quietly answer a different question.
         p.deathAt = { x: p.x, y: p.y };
+        pushSfxEvent(this.sfx, playerDeath(p.userId, p.x + p.width / 2, p.y + p.height / 2));
         p.x = p.spawn.x; p.y = p.spawn.y;
         // Every resource is restored together. Leaving stamina out would
         // respawn a player fully healed but unable to swing a heavy weapon.

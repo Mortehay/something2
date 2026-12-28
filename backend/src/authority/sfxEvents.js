@@ -114,6 +114,12 @@ function creatureDeath(c, x, y) {
   return sfxEvent('death', { c: c && c.type, a: c && c.id !== undefined && c.id !== null ? `c:${c.id}` : undefined }, x, y);
 }
 
+// A player dies at x,y (the centre), told apart by `a: 'p:<userId>'`: the client
+// lays the body there, since the player's own row has already moved to the respawn.
+function playerDeath(userId, x, y) {
+  return sfxEvent('death', { a: `p:${userId}` }, x, y);
+}
+
 // A player casts `skill`.
 function skillUse(skill, userId, x, y) {
   return sfxEvent('use', { k: skillAttackKind(skill), s: `skill:${skill.id}`, a: `p:${userId}` }, x, y);
@@ -168,7 +174,7 @@ module.exports = {
   creatureUse,
   creatureHit,
   creatureHurt,
-  creatureDeath,
+  creatureDeath, playerDeath,
   skillUse,
   BOSS_SFX_EVENTS,
   bossSfx,

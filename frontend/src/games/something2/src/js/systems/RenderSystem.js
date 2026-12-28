@@ -381,7 +381,7 @@ export class RenderSystem {
     for (const e of entities) {
       out.push({ kind: "entity", ref: e, depth: depthKey(e.x, e.y) });
     }
-    out.push({ kind: "player", ref: player, depth: depthKey(player.x, player.y) });
+    if (player) out.push({ kind: "player", ref: player, depth: depthKey(player.x, player.y) });
     if (remotePlayers) {
       for (const [userId, p] of remotePlayers) {
         out.push({ kind: "remote", ref: p, userId, depth: depthKey(p.x, p.y) });
@@ -502,6 +502,8 @@ export class RenderSystem {
     creatures = [], projectiles = [], mana = null, maxMana = null, showMana = true,
     // Client-only death animations (systems/corpses.js CorpseStore.live).
     corpses = [],
+    // True while the view stays on the local player's body: they stand elsewhere, undrawn.
+    hideSelf = false,
     stamina = null, maxStamina = null, sprinting = false,
     weaponName = null, inventory = null, inventoryOpen = false, selectedItemId = null, inventoryView = null,
     // The server's enchant config (thresholds for the weapon aura); null draws the defaults.
@@ -741,7 +743,8 @@ export class RenderSystem {
     // sprite aura draws exactly once.
     this._drawSpriteAuraGround(creatures);
     // Ground-placed character buff auras, under every actor like the creature auras.
-    this._drawBuffGround(player, remotePlayers);
+    const self = hideSelf ? null : player;
+    this._drawBuffGround(self, remotePlayers);
 
     // Players + creatures + ground items + walls, all depth-sorted together
     // (Pass B) — ground items must join the same sort rather than being
@@ -751,7 +754,7 @@ export class RenderSystem {
     // The loot filter (core/lootFilter.js) and whether the show-all key is held, read by drawGroundItem.
     this._lootFilter = lootFilter;
     this._lootShowAll = lootShowAll === true;
-    const drawables = RenderSystem.buildDrawables(player, { entities: creatures }, remotePlayers);
+    const drawables = RenderSystem.buildDrawables(self, { entities: creatures }, remotePlayers);
     for (const d of drawables) d.order = d.kind === "entity" ? (d.ref.place_order || 0) : 0;
     // A corpse sorts exactly as the living creature did (top-left depth, its
     // type's place_order). inspect.js has no rect for this kind, so it is
@@ -849,13 +852,13 @@ export class RenderSystem {
 
     // The aura of an enchanted weapon (+4 and up), for the local player and everyone
     // in view. Additive, drawn after the sorted pass so no wall or creature dulls it.
-    this._drawWeaponGlows(player, remotePlayers, enchantCfg);
+    this._drawWeaponGlows(self, remotePlayers, enchantCfg);
     // Body-placed character buff auras: a shell over each figure, after the sorted
     // pass for the same reason as the weapon glow.
-    this._drawBuffBodies(player, remotePlayers);
+    this._drawBuffBodies(self, remotePlayers);
     // Amber Stance: the block over each sealed figure (or fading one), then its
     // countdown above the head -- after the sorted pass so nothing covers it.
-    this._drawAmber(player, remotePlayers, localUserId, statusVisuals, amberFrameAt, amberFades);
+    this._drawAmber(self, remotePlayers, localUserId, statusVisuals, amberFrameAt, amberFades);
 
     // SOMET-584 review round 2 (T9 finding A). The pre-sort drawLandmarks call
     // above (line ~402) drew NOTHING for a `skipBody` landmark -- its art body

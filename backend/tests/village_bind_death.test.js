@@ -331,6 +331,7 @@ test('a bind in ANOTHER world heals you here and sends you there', async () => {
   const t = await transitionP;
 
   assert.strictEqual(t.toWorldId, 'w2');
+  assert.strictEqual(t.death, true, 'the client shows the body before it leaves');
   assert.strictEqual(t.arriveX, VILLAGE_B.spawn_x);
   assert.strictEqual(t.arriveY, VILLAGE_B.spawn_y);
 
@@ -561,6 +562,7 @@ test('a LIVE player on a doorway tile crosses it', async () => {
 
   assert.strictEqual(transitions.length, 1, 'the doorway fixture itself is inert');
   assert.strictEqual(transitions[0].toWorldId, 'wD');
+  assert.ok(!transitions[0].death, 'a doorway is not a death');
 });
 
 test('dying ON a doorway tile sends ONE transition, to the bound village', async () => {

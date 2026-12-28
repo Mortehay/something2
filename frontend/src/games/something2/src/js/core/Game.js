@@ -49,7 +49,7 @@ import {
 } from '../net/passiveTreeClient.js';
 import { chestsFromFrame, applyChestOpened } from "./worldChests.js";
 import { remotePlayerFromFrame } from './worldPlayers.js';
-import { appearanceImageKey, indexAppearanceVisuals } from './characterAppearance.js';
+import { appearanceDrawScale, appearanceImageKey, indexAppearanceVisuals } from './characterAppearance.js';
 import { wavesFromFrame } from './worldWaves.js';
 import { telegraphsFromFrame } from './worldTelegraphs.js';
 import { hazardsFromFrame, marksFromFrame } from './worldHazards.js';
@@ -95,12 +95,16 @@ import { fetchAllQuests, fetchCharacterQuests, startQuest, completeQuest, abando
 import { fetchAchievements, setActiveTitle } from "../net/achievementsClient.js";
 import { findWorldBossCreature } from "./worldBossMatch.js";
 import { EntityAnimState, noteFrameEvents } from "../systems/entityAnimState.js";
-import { CorpseStore, aoiFilter } from "../systems/corpses.js";
+import { CorpseStore, aoiFilter, makePlayerCorpse } from "../systems/corpses.js";
+import { DEATH_FRAME_MS } from "../systems/sheetActions.js";
 import { loadUiPrefs, saveUiPrefs, normalizeUiPrefs } from "./uiPrefs.js";
 import { questMarkerFor, villageMarkers } from "./questMarkers.js";
 import { lockedToastText } from "../systems/shopReputation.js";
 import { t, tn } from "../i18n/i18n.js";
 import { essentialArtKeys, nearbyCreatureArtKeys, isHostileCreature } from "../systems/entryArt.js";
+
+// How long the view stays on the player's own body once it lies still.
+export const DEATH_VIEW_HOLD_MS = 700;
 
 // SOMET-742. How long entering a world waits for art before opening anyway with
 // the renderer's placeholders. The second wait has a character in the world.
@@ -286,6 +290,10 @@ export class Game {
         this.entityAnim = null;
         // Client-only death animations (systems/corpses.js); cleared per world.
         this.corpses = new CorpseStore();
+        // {x, y, width, height} of the local player's body while the view stays on it.
+        this._deathView = null;
+        this._deathViewTimer = null;
+        this._deathTransition = null; // the change of world waiting for the view to end
         this.waves = [];              // SOMET-528, replaced by each world frame
         this.telegraphs = [];         // SOMET-608, same replace-every-frame rule
         // Boss ground that stays (lava, a ring of fire, a frost field) and delayed explosions on
@@ -1193,6 +1201,7 @@ export class Game {
         // SOMET-768: the player's animation choices, applied before any preload below.
         this.renderSystem.animations = this.uiPrefs.animations;
         this.corpses.clear();
+        this._dropDeathView();
         this.chunkedMap = new ChunkedMap(chunkSize, tileTypes);
         this.tileTypes = tileTypes;
         this._preloadTileAssets(tileTypes);
@@ -1464,7 +1473,8 @@ export class Game {
                 },
                 onState: (msg) => this._onWorldState(msg),
                 onCreatures: (msg) => {
-                    this.creatures.applySnapshot(msg.creatures);
+                    // The snapshot is around the respawn point; the body's surroundings stay as they were.
+                    if (!this._deathView) this.creatures.applySnapshot(msg.creatures);
                     if (this._onWorldBossStatusChange && this.worldBossStatus && this.worldBossStatus.state === 'active') {
                         this._onWorldBossStatusChange(this.getWorldBossStatus());
                     }
@@ -1990,6 +2000,55 @@ export class Game {
         return this.player ? aoiFilter(this.player.x, this.player.y, n) : null;
     }
 
+    // What the camera and the map loader follow: the player, or their body.
+    _viewTarget() {
+        return this._deathView || this.player;
+    }
+
+    // Lay down the body of player `p` who died at (x, y). Returns it, or null when the
+    // animation is off or their sheet has no death row.
+    _addPlayerCorpse(p, userId, x, y) {
+        if (!p || !this._animOn('death')) return null;
+        const scale = appearanceDrawScale(p.imageKey);
+        const corpse = makePlayerCorpse({ ...p, id: `p:${userId}` }, x, y, performance.now(), scale);
+        if (corpse) this.corpses.add(corpse);
+        return corpse;
+    }
+
+    // `seen`: the remote players of the frame before, since the respawn may have
+    // taken the dead one out of this frame's list.
+    _notePlayerDeaths(sfx, seen) {
+        if (!Array.isArray(sfx)) return;
+        for (const e of sfx) {
+            if (!e || e.e !== 'death' || typeof e.a !== 'string' || !e.a.startsWith('p:')) continue;
+            const id = e.a.slice(2);
+            if (id === String(this.localUserId)) this._startDeathView(e.x, e.y);
+            else for (const [rid, p] of seen || []) if (String(rid) === id) this._addPlayerCorpse(p, id, e.x, e.y);
+        }
+    }
+
+    // Keep the view on the local player's body for a moment. True while it does.
+    _startDeathView(x, y) {
+        if (this._deathView) return true;
+        const body = this._addPlayerCorpse(this.player, this.localUserId, x, y);
+        if (!body) return false;
+        this._deathView = { x: body.x, y: body.y, width: body.width, height: body.height };
+        this._attackHeld = false;
+        this._deathViewTimer = setTimeout(() => {
+            const msg = this._deathTransition;
+            this._dropDeathView();
+            if (msg) this._onTransitionFrame({ ...msg, death: false });
+        }, body.frames * DEATH_FRAME_MS + DEATH_VIEW_HOLD_MS);
+        return true;
+    }
+
+    _dropDeathView() {
+        clearTimeout(this._deathViewTimer);
+        this._deathView = null;
+        this._deathViewTimer = null;
+        this._deathTransition = null;
+    }
+
     _bindCreatureAnim(manager) {
         const prev = manager.onCreatureDamage;
         manager.onCreatureDamage = (creature, dmg) => {
@@ -2015,6 +2074,7 @@ export class Game {
     // held attack follows the pointer: swinging at where the cursor was a
     // second ago is not what "hold to keep attacking" means to anyone.
     _sendAttackAtCursor() {
+        if (this._deathView) { this._attackHeld = false; return; }
         if (!this.authorityClient || !this.camera) return;
         // Sealed in amber: never attack. The press may break the seal instead,
         // and the hold ends either way (a repeat would just ask again).
@@ -2284,6 +2344,7 @@ export class Game {
 
     destroy() {
         this._entryToken = (this._entryToken || 0) + 1;
+        this._dropDeathView();
         if (this._resizeHandler) window.removeEventListener('resize', this._resizeHandler);
         this._disconnectCanvasContainerObserver();
         if (this._keydownHandler) window.removeEventListener('keydown', this._keydownHandler);
@@ -2342,12 +2403,13 @@ export class Game {
                     ...(this.banks || []),
                 ], { x: cx, y: cy });
             }
-            this.streamer.update(cx, cy); // fire-and-forget; wanted-guard makes it safe
+            const view = this._viewTarget();
+            this.streamer.update(view.x + view.width / 2, view.y + view.height / 2); // fire-and-forget; wanted-guard makes it safe
             const nowMs = performance.now();
             // Amber Stance: while sealed nothing moves and no input is sent. A
             // fresh move press (not one held since before the seal) breaks it. The
             // latch is released by the raw keys: a panel hiding them is no release.
-            if (this.amber) {
+            if (this.amber && !this._deathView) {
                 const raw = inputVector(this.keys);
                 if (raw.dx === 0 && raw.dy === 0) this._amberMoveLatched = false;
                 else if (!this._amberMoveLatched) {
@@ -2358,7 +2420,7 @@ export class Game {
                     }
                 }
             }
-            const keys = this.amber ? NO_KEYS : movementKeys(this);
+            const keys = this.amber || this._deathView ? NO_KEYS : movementKeys(this);
             const isAttacking = this._attackHeld || (nowMs - (this._lastAttackSentAt || 0) < 250);
             const sprint = this._sprintNow(keys, dt); // hold Shift (core/sprint.js)
             this.player.update(dt, keys, this.chunkedMap, isAttacking, sprint); // local prediction
@@ -2409,7 +2471,7 @@ export class Game {
             }
             this.creatures.interpolate(dt);
             if (this.projectiles) this.projectiles.interpolate(dt);
-            this.camera.update(this.player);
+            this.camera.update(this._viewTarget());
             return;
         }
     }
@@ -2475,6 +2537,8 @@ export class Game {
             if (!near) this.forgeOpen = false;
         }
         const next = new NativeMap();
+        // Before the local player's own block: it goes by whether the view is on their body.
+        this._notePlayerDeaths(msg.sfx, this.remotePlayers);
         let mine = null;
         for (const p of (msg.players || [])) {
             if (p.id === this.localUserId) { mine = p; continue; }
@@ -2527,7 +2591,7 @@ export class Game {
                 // Passive regeneration arrives as a trickle of small gains every
                 // few ticks; only a substantial one (> MIN_HEAL_TEXT) is worth a
                 // floating number. HP bar and orb still move for every point.
-                if (shouldShowHealText(heal, this.uiPrefs.minHealText)) {
+                if (!this._deathView && shouldShowHealText(heal, this.uiPrefs.minHealText)) {
                     const jitterX = (Math.random() - 0.5) * 12;
                     this.spawnFloatingText(this.player.x + jitterX, this.player.y - 25, t('+{n} HP', { n: heal }), '#4ade80', { size: 16, bold: true });
                 }
@@ -2580,7 +2644,7 @@ export class Game {
             // is one line up: the server OMITS the field entirely when the
             // player has no aura, so a guarded assignment would leave a ring
             // on screen after a respec removed the node.
-            const keys = this.amber ? NO_KEYS : movementKeys(this);
+            const keys = this.amber || this._deathView ? NO_KEYS : movementKeys(this);
             const { dx, dy } = inputVector(keys);
             const nowMs = performance.now();
             const isAttacking = this._attackHeld || (nowMs - (this._lastAttackSentAt || 0) < 250);
@@ -2838,6 +2902,7 @@ export class Game {
                 localUserId: this.localUserId,
                 creatures: this.creatures.all(),
                 corpses: this.corpses.live(nowMs),
+                hideSelf: this._deathView !== null,
                 projectiles: this.projectiles ? this.projectiles.all() : [],
                 mana: this.localMana,
                 maxMana: this.localMaxMana,
@@ -4216,6 +4281,14 @@ export class Game {
     // A world change ends any session on the server (tradeEnded arrives first);
     // if that frame was lost, the window must not outlive the world.
     _onTransitionFrame(msg) {
+        // Sent just before the state frame that names the death: this.player still
+        // stands where they fell.
+        if (msg && msg.death && this.player && this._startDeathView(
+            this.player.x + (this.player.width || 64) / 2, this.player.y + (this.player.height || 64) / 2,
+        )) {
+            this._deathTransition = msg;
+            return;
+        }
         this.teleportCast = null;
         this.teleportPending = null;
         this._resetTrade();
@@ -4760,6 +4833,7 @@ export class Game {
     }
 
     _activateHotbarSkill(slotNum, isContinuous = false) {
+        if (this._deathView) return;
         const s = this.hotbarSkills.get(slotNum);
         if (!s) {
             if (!this.className && !this.passiveStartClass) {
@@ -5146,7 +5220,7 @@ export class Game {
             this.keys[key] = true;
             if (cyrillicMapped) this.keys[cyrillicMapped] = true;
             if (codeKey) this.keys[codeKey] = true;
-            if (this.amber) {
+            if (this.amber && !this._deathView) {
                 const v = inputVector({ [key]: true, [codeKey]: true });
                 if (v.dx !== 0 || v.dy !== 0) {
                     // Auto-repeat means the key was held from before (a page that

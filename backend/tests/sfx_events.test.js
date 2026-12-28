@@ -9,7 +9,7 @@ const assert = require('node:assert');
 const { Pool } = require('pg');
 const {
   attackKindOf, skillAttackKind, SFX_CAP,
-  weaponUse, weaponHit, creatureUse, creatureHit, creatureHurt, creatureDeath, skillUse,
+  weaponUse, weaponHit, creatureUse, creatureHit, creatureHurt, creatureDeath, playerDeath, skillUse,
   pushSfxEvent,
 } = require('../src/authority/sfxEvents');
 
@@ -171,4 +171,8 @@ test('SOMET-605: bossSfx builds spawn/phase/enrage on the creature channel; anyt
   assert.equal(bossSfx('enrage', { id: 7, type: 'zzTitan' }, 1, 1).e, 'enrage');
   assert.equal(bossSfx('death', { id: 7, type: 'zzTitan' }, 1, 1), null, 'death has its own builder');
   assert.equal(bossSfx('phase', null, 1, 1), null);
+});
+
+test('playerDeath names the player and carries no creature type, so it makes no creature sound or corpse', () => {
+  assert.deepEqual(playerDeath(7, 5.4, 6), { e: 'death', a: 'p:7', x: 5, y: 6 });
 });

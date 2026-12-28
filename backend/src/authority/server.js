@@ -1683,7 +1683,7 @@ function attachAuthority(httpServer, pool, opts = {}) {
       pendingArrivals.set(characterId, { worldId, x, y });
       trade.onWorldChange(userId);
       const sock = entry.sockets.get(userId);
-      if (sock) send(sock, { type: 'transition', toWorldId: worldId, arriveX: x, arriveY: y });
+      if (sock) send(sock, { type: 'transition', toWorldId: worldId, arriveX: x, arriveY: y, death: true });
       recordVisit(pool, characterId, worldId)
         .catch((e) => console.error('recordVisit (death respawn)', e));
     };

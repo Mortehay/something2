@@ -39,6 +39,7 @@ export const DEATH_MATCH_MS = 1500;
 export const DEATH_MATCH_PX = 96;
 
 const DEFAULT_SIZE = 48;
+const PLAYER_SIZE = 64;
 
 // (x, y) -> whether that world point is inside the creature snapshot's 3x3
 // chunk neighbourhood around the player at (playerX, playerY) -- the same
@@ -84,6 +85,19 @@ export function makeCorpse(creature, now) {
     // When corpseAt turns null: lets live() drop it with a number compare.
     expiresAt: now + frames * DEATH_FRAME_MS + HOLD_MS + FADE_MS,
   };
+}
+
+// The body of player `p` who died at (x, y), the box centre, or null when their
+// sheet has no death row. `scale` is the skin's draw scale.
+export function makePlayerCorpse(p, x, y, now, scale = 1) {
+  if (!p || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const width = p.width || PLAYER_SIZE;
+  const height = p.height || PLAYER_SIZE;
+  return makeCorpse({
+    id: p.id, facing: p.facing, sprite: p.sprite, renderMode: p.renderMode,
+    x: x - width / 2, y: y - height / 2, width, height,
+    displayWidth: width * scale, displayHeight: height * scale,
+  }, now);
 }
 
 // {frame, alpha} for `corpse` at `now`, or null once it has faded out.
@@ -154,9 +168,7 @@ export class CorpseStore {
     const take = (creature) => {
       const corpse = makeCorpse(creature, now);
       if (!corpse) return false;
-      this.dropId(corpse.id);
-      this._corpses.push(corpse);
-      if (this._corpses.length > MAX_CORPSES) this._corpses.shift();
+      this.add(corpse);
       made.push(corpse);
       return true;
     };
@@ -193,6 +205,13 @@ export class CorpseStore {
     }
     if (usedD.size) this._deaths = this._deaths.filter((_, i) => !usedD.has(i));
     return made;
+  }
+
+  // Show `corpse`, replacing an older one with its id.
+  add(corpse) {
+    this.dropId(corpse.id);
+    this._corpses.push(corpse);
+    if (this._corpses.length > MAX_CORPSES) this._corpses.shift();
   }
 
   // The same creature id is back (a respawn): its corpse goes at once.
