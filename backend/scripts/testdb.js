@@ -119,7 +119,7 @@ async function cloneDatabase(source, copy) {
 // seed_map_db applies every shipped spec twice. Beside 11 busy peers on a loaded host one
 // spec, p5-descent, passed its 420 s budget.
 // forge_jobs_db changes the forge_concept setting, which settings_routes also rewrites.
-const ISOLATED_TEST_FILE = /^(seed_(sync|export)_.+|seed_map_db|board_seed_scope_db|map_spec_export_db|backfill_visited_worlds|village_reposition_db|audio_catalog_db|describe_subjects_db|forge_jobs_db)\.test\.js$/;
+const ISOLATED_TEST_FILE = /^(seed_(sync|export)_.+|seed_map_db|board_seed_scope_db|map_spec_export_db|backfill_visited_worlds|village_reposition_db|audio_catalog_db|describe_subjects_db|forge_jobs_db|forge_sprites_db)\.test\.js$/;
 
 function splitSuite(files) {
   return {

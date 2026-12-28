@@ -209,6 +209,8 @@ const forgeRoutes = require('./api/forgeRoutes.js');
 const { ForgeError, fromEnv: forgeClientFromEnv } = require('./services/forgeClient.js');
 const forgeClient = forgeClientFromEnv();
 const { createForgeJobs, ForgeJobError } = require('./services/forgeJobs.js');
+const { createForgeSprites } = require('./services/forgeSprites.js');
+const forgeSpriteRoutes = require('./api/forgeSpriteRoutes.js');
 const { audioExt, AUDIO_TYPES } = require('./services/audioInfo.js');
 const { createForgeImages, isForgeJobId, JOB_PREFIX: FORGE_JOB_PREFIX } = require('./services/forgeImages.js');
 const forgePrompt = require('./services/forgePrompt.js');
@@ -663,6 +665,8 @@ app.use('/api/seed-export', seedExportRoutes(guardPool, { processStartedAt: PROC
 app.use('/api/admin/tunnels', tunnelRoutes(guardPool));
 app.use('/api/admin/images', imageVariantRoutes(guardPool));
 const forgeJobs = createForgeJobs({ pool: guardPool, client: forgeClient });
+const forgeSprites = createForgeSprites({ pool: guardPool, client: forgeClient });
+app.use('/api/admin/forge/sprites', forgeSpriteRoutes(forgeSprites, adminGuard));
 app.use('/api/admin/forge', forgeRoutes(guardPool, { client: forgeClient, jobs: forgeJobs }));
 let forgeImages = createForgeImages({ pool: guardPool, client: forgeClient, jobs: forgeJobs });
 const __setForgeImages = (impl) => { forgeImages = impl; };
@@ -6200,6 +6204,7 @@ if (require.main === module) {
     startAutoShrinkTimer(pool, assetStore);
     // Open forge-assets jobs carry on after a restart.
     forgeJobs.start();
+    forgeSprites.start();
     // Tunnels tab (developer PC only; compose/develop sets the flag). Records tunnel sessions,
     // players and problems; it never starts or stops a tunnel.
     const stopTunnelRecorder = process.env.TUNNEL_TAB_ENABLED === 'true' ? startTunnelRecorder(pool) : null;
@@ -6214,6 +6219,7 @@ if (require.main === module) {
       drain: async () => {
         stopAutoShrinkTimer();
         forgeJobs.stop();
+        forgeSprites.stop();
         const recorderStopped = stopTunnelRecorder
           ? Promise.race([stopTunnelRecorder().catch(() => {}), new Promise((r) => { setTimeout(r, 2000).unref(); })])
           : null;
