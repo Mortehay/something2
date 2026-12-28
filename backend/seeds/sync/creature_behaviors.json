@@ -1,16 +1,16 @@
 {
   "header": {
-    "exported_at": "2026-11-21T08:39:07.065Z",
+    "exported_at": "2026-12-28T14:12:58.352Z",
     "exported_by": "linux-dev",
     "group": "creature_behaviors",
     "row_counts": {
       "behavior_drops": 9,
-      "chest_loot": 38,
+      "chest_loot": 39,
       "creature_abilities": 28,
       "creature_behavior_skills": 31,
       "creature_behaviors": 24
     },
-    "schema_version": "1714440899801_creature_body_plan_blob_multileg"
+    "schema_version": "1714440899911_character_vitals"
   },
   "tables": {
     "behavior_drops": [
@@ -375,6 +375,15 @@
         "max_qty": 1,
         "min_qty": 1,
         "sync_uuid": "9638244b-d9f4-a26c-6260-6ac8331107f3"
+      },
+      {
+        "chance": 1,
+        "item_type_id": "521652f3-d8c0-7328-03c8-6f26a408bccf",
+        "level_max": 500,
+        "level_min": 500,
+        "max_qty": 2,
+        "min_qty": 2,
+        "sync_uuid": "76388348-3efa-4cae-b78a-43bb82909c4e"
       },
       {
         "chance": 0.28,
