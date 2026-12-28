@@ -162,12 +162,20 @@ function getXpToNext(level) {
 // NOT FOR TILES OR WALLS. Ground is full-bleed by definition: a fitted tile
 // would leave transparent gaps between diamonds. The tile path at line ~317
 // deliberately still stretches.
-export function fitSpriteRect(imgW, imgH, boxX, boxY, boxW, boxH) {
+//
+// A forge sheet's cell also holds what sticks out of the body, such as a raised
+// weapon. Its manifest gives `body` {top, bottom} in cell px (bottom = the feet):
+// the body then fills the box height and the rest of the cell overflows the box.
+export function fitSpriteRect(imgW, imgH, boxX, boxY, boxW, boxH, body = null) {
   // A width/height of 0 is what an Image reports before it has decoded, and
   // scaling by 0/0 yields NaN -- which Canvas 2D silently drops, so the sprite
   // would vanish with no error anywhere. Fall back to the box.
   if (!(imgW > 0) || !(imgH > 0)) {
     return { dx: boxX, dy: boxY, dw: boxW, dh: boxH };
+  }
+  if (usableBody(body, imgH)) {
+    const k = boxH / (body.bottom - body.top);
+    return { dx: boxX + (boxW - imgW * k) / 2, dy: boxY - body.top * k, dw: imgW * k, dh: imgH * k };
   }
   const scale = Math.min(boxW / imgW, boxH / imgH);
   const dw = imgW * scale;
@@ -178,6 +186,10 @@ export function fitSpriteRect(imgW, imgH, boxX, boxY, boxW, boxH) {
     dw,
     dh,
   };
+}
+
+function usableBody(body, imgH) {
+  return Boolean(body) && body.top >= 0 && body.bottom > body.top && body.bottom <= imgH;
 }
 
 // Source texels a downscaled frame starts in by. See _drawSpriteFrame.
@@ -4891,7 +4903,7 @@ export class RenderSystem {
     );
     this.ctx.globalAlpha = alpha;
     if (resolved) {
-      const r = fitSpriteRect(resolved.crop[2], resolved.crop[3], drawX, drawY, dw, dh);
+      const r = fitSpriteRect(resolved.crop[2], resolved.crop[3], drawX, drawY, dw, dh, resolved.body);
       this._drawSpriteFrame(resolved, r);
     } else if (img) {
       // SOMET-569: fit, do not stretch. See fitSpriteRect.
@@ -5001,6 +5013,7 @@ export class RenderSystem {
       // SOMET-668: pull a walk frame's body onto its row's mean (source px).
       const anchorDx = key ? walkAnchorFor(walkAnchorTable(atlas, manifest), key) : 0;
       if (anchorDx) out.anchorDx = anchorDx;
+      if (manifest.body) out.body = manifest.body;
       return out;
     }
     // Animated -> cycle the facing's frames; entity atlases generated through
@@ -5017,7 +5030,8 @@ export class RenderSystem {
          || staticFrameKey(entity.sprite, manifest))
       : staticFrameKey(entity.sprite, manifest));
     const rect = frameRect(manifest, key);
-    return rect ? { img: atlas, crop: rect } : null;
+    if (!rect) return null;
+    return manifest.body ? { img: atlas, crop: rect, body: manifest.body } : { img: atlas, crop: rect };
   }
 
   // The box-sheet frame key for an actor's current action, or null.
@@ -5171,9 +5185,9 @@ export class RenderSystem {
     const sprite = RenderSystem.resolveSprite(e, this.imageManager, mode, this.nowMs, this._playbackAnim(), animKey, this.animations || ALL_ANIMATIONS_ON);
     if (sprite) {
       // SOMET-569: the FRAME's dimensions decide the fit, not the atlas's.
-      const r = fitSpriteRect(sprite.crop[2], sprite.crop[3], drawX, drawY, w, h);
+      const r = fitSpriteRect(sprite.crop[2], sprite.crop[3], drawX, drawY, w, h, sprite.body);
       this._drawSpriteFrame(sprite, r);
-      return r.dh;
+      return usableBody(sprite.body, sprite.crop[3]) ? h : r.dh;
     }
     const img = mode !== "rect" && e.image && this.imageManager
       ? this.imageManager.get(e.image)
@@ -5320,7 +5334,7 @@ export class RenderSystem {
     if (!crop) return;
     const { w, h } = RenderSystem.entityDrawSize(c);
     const s = worldToScreen(c.x + (c.width || w) / 2, c.y + (c.height || h) / 2);
-    const r = fitSpriteRect(crop[2], crop[3], s.x - w / 2, s.y - h, w, h);
+    const r = fitSpriteRect(crop[2], crop[3], s.x - w / 2, s.y - h, w, h, c.sprite.manifest.body);
     const prev = this.ctx.globalAlpha;
     this.ctx.globalAlpha = prev * st.alpha;
     this._drawSpriteFrame({ img: atlas, crop, flipX: c.flipX }, r);

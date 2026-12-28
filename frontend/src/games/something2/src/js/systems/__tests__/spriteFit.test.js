@@ -307,3 +307,45 @@ describe("a walk frame is re-anchored horizontally (SOMET-668)", () => {
     expect(drawOf(calls).slice(1)).toEqual([0, 0, 48, 64, 100.5, 200.5, 48, 64]);
   });
 });
+
+// A forge sheet's cell also holds a raised weapon, so it says where the body is.
+describe("fitSpriteRect with a body", () => {
+  const body = { top: 26, bottom: 90 };
+
+  it("makes the body, not the cell, fill the box height with the feet on its bottom edge", () => {
+    const r = fitSpriteRect(120, 100, 200, 300, 64, 64, body);
+    expect(r.dw).toBe(120);
+    expect(r.dh).toBe(100);
+    expect(r.dy + body.top).toBe(300);
+    expect(r.dy + body.bottom).toBe(364);
+    expect(r.dx + r.dw / 2).toBe(232);
+  });
+
+  it("scales the whole cell by the body when the box is larger", () => {
+    const r = fitSpriteRect(120, 100, 0, 0, 128, 128, body);
+    expect(r.dw).toBe(240);
+    expect(r.dy + body.bottom * 2).toBe(128);
+  });
+
+  it("ignores an unusable body and fits the cell as before", () => {
+    const plain = fitSpriteRect(120, 100, 0, 0, 64, 64);
+    for (const bad of [null, {}, { top: 90, bottom: 26 }, { top: NaN, bottom: 90 }, { top: 0, bottom: 101 }, { top: -1, bottom: 90 }]) {
+      expect(fitSpriteRect(120, 100, 0, 0, 64, 64, bad)).toEqual(plain);
+    }
+  });
+
+  it("is passed from the sheet on every path that draws a sheet frame", async () => {
+    const { readFileSync } = await import("node:fs");
+    const manifest = {
+      body, rows: [{ row: 0, action: "idle", direction: "s", frames: 1 }],
+      frames: { "idle/s/0": [0, 0, 120, 100] },
+    };
+    const e = { sprite: { atlas_key: "a", manifest }, x: 0, y: 0, facing: "se" };
+    const images = { get: () => ({ width: 120, height: 100 }) };
+    expect(RenderSystem.resolveSprite(e, images, "static").body).toBe(body);
+    const src = readFileSync(new URL("../RenderSystem.js", import.meta.url), "utf8");
+    expect(src).toMatch(/fitSpriteRect\(resolved\.crop\[2\], resolved\.crop\[3\], drawX, drawY, dw, dh, resolved\.body\)/);
+    expect(src).toMatch(/fitSpriteRect\(sprite\.crop\[2\], sprite\.crop\[3\], drawX, drawY, w, h, sprite\.body\)/);
+    expect(src).toMatch(/fitSpriteRect\(crop\[2\], crop\[3\], [^;]*c\.sprite\.manifest\.body\)/);
+  });
+});
