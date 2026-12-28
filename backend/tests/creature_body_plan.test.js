@@ -3,25 +3,36 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  classify, parseAnswer, actionsForBody, BODY_PLANS, NON_HUMANOID, catalogActionsForBody, sameBody,
+  classify, parseAnswer, actionsForBody, BODY_PLANS, NON_HUMANOID, CLASSIFY_CHUNK, catalogActionsForBody, sameBody,
 } = require('../src/services/creatureBodyPlan.js');
 
 const WOLF = { id: 1, name: 'Grey Wolf', prompt: 'a wolf' };
 const ORC = { id: 2, name: 'Orc', prompt: 'an orc' };
 
-test('parseAnswer reads one id=shape per line and ignores chatter', () => {
-  const got = parseAnswer('Sure!\n1=quadruped\n 2: Humanoid \nnothing here', [WOLF, ORC]);
-  assert.deepEqual([...got], [[1, 'quadruped'], [2, 'humanoid']]);
+const answer = (...pairs) => ({ creatures: pairs.map(([id, shape]) => ({ id, shape })) });
+
+test('parseAnswer reads one shape per creature', () => {
+  assert.deepEqual([...parseAnswer(answer([1, 'quadruped'], [2, 'humanoid']), [WOLF, ORC])], [[1, 'quadruped'], [2, 'humanoid']]);
+  assert.deepEqual([...parseAnswer(answer([1, 'blob'], [2, 'multileg']), [WOLF, ORC])], [[1, 'blob'], [2, 'multileg']]);
 });
 
-test('an unknown shape, an unasked id, a missing line or "undecided" stays unset', () => {
-  assert.deepEqual([...parseAnswer('1=hexapod\n99=humanoid', [WOLF, ORC])], []);
-  assert.deepEqual([...parseAnswer('1=undecided\n2=undecided', [WOLF, ORC])], []);
+test('an unknown shape, an unasked id, a missing entry or "undecided" stays unset', () => {
+  assert.deepEqual([...parseAnswer(answer([1, 'hexapod'], [99, 'humanoid']), [WOLF, ORC])], []);
+  assert.deepEqual([...parseAnswer(answer([1, 'undecided']), [WOLF, ORC])], []);
+  assert.deepEqual([...parseAnswer(null, [WOLF, ORC])], []);
+});
+
+test('a full chunk fits in the longest answer the service gives', async () => {
+  let sent;
+  const many = Array.from({ length: CLASSIFY_CHUNK }, (_, i) => ({ id: 10000 + i, name: 'x', prompt: 'y' }));
+  await classify({}, many, { complete: async (_db, req) => { sent = req; return { ok: true, json: answer() }; } });
+  assert.ok(sent.maxTokens <= 1000, `${sent.maxTokens} tokens asked`);
+  assert.deepEqual(sent.jsonSchema.properties.creatures.items.properties.shape.enum, [...BODY_PLANS, 'undecided']);
 });
 
 test('the prompt lets the model decline when the text names no body', async () => {
   let sent;
-  await classify({}, [WOLF], { complete: async (_db, req) => { sent = req; return { ok: true, text: '' }; } });
+  await classify({}, [WOLF], { complete: async (_db, req) => { sent = req; return { ok: true, json: null }; } });
   assert.match(sent.system, /undecided/);
   assert.match(sent.system, /Size words/);
 });
@@ -29,7 +40,7 @@ test('the prompt lets the model decline when the text names no body', async () =
 test('classify sends every creature and surfaces a busy provider', async () => {
   let sent;
   const got = await classify({}, [WOLF, ORC], {
-    complete: async (_db, req) => { sent = req; return { ok: true, text: '1=quadruped\n2=humanoid' }; },
+    complete: async (_db, req) => { sent = req; return { ok: true, json: answer([1, 'quadruped'], [2, 'humanoid']) }; },
   });
   assert.equal(got.get(1), 'quadruped');
   assert.match(sent.prompt, /1: Grey Wolf - a wolf/);
@@ -69,15 +80,9 @@ test('sameBody treats no echo, null and humanoid as one body', () => {
   assert.equal(sameBody('blob', 'blob'), true);
 });
 
-test('parseAnswer reads blob and multileg', () => {
-  const out = parseAnswer('1=blob\n2=multileg', [WOLF, ORC]);
-  assert.equal(out.get(1), 'blob');
-  assert.equal(out.get(2), 'multileg');
-});
-
 test('the prompt names blob and multileg bodies, and other no longer claims slimes or spiders', async () => {
   let sent;
-  await classify({}, [WOLF], { complete: async (_db, req) => { sent = req; return { ok: true, text: '' }; } });
+  await classify({}, [WOLF], { complete: async (_db, req) => { sent = req; return { ok: true, json: null }; } });
   assert.match(sent.system, /^blob:.*slime/im);
   assert.match(sent.system, /^multileg:.*spider.*crab/im);
   const otherLine = sent.system.split('\n').find((l) => l.startsWith('other:'));

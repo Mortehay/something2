@@ -13,7 +13,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Pool } = require('pg');
-const { run, BOX_ONLY_BUSY_WAIT_LIMIT } = require('../scripts/describe-audio-slots');
+const { run, BUSY_WAIT_LIMIT } = require('../scripts/describe-audio-slots');
 const audioPrompts = require('../src/services/audioPrompts');
 const writer = require('../src/services/audioPromptWriter');
 
@@ -50,7 +50,7 @@ function setup(t, n = 3) {
 
 const okWrite = (writes) => async (db, target, opts) => {
   writes.push({ target, opts });
-  return { ok: true, row: { via: 'box', text: `t${writes.length}`, style: null } };
+  return { ok: true, row: { via: 'forge', text: `t${writes.length}`, style: null } };
 };
 
 test('dry run: only the chosen subjects, every creature slot now writable (SOMET-627)', { skip }, async (t) => {
@@ -74,30 +74,29 @@ test('busy under --box-only waits and retries the SAME slot; cue and expectation
     return write(db, target, opts);
   };
   const slept = [];
-  const sum = await run(pool, { kinds: ['creature'], keys, slot: 'hurt', boxOnly: true },
+  const sum = await run(pool, { kinds: ['creature'], keys, slot: 'hurt' },
     { log: () => {}, write: flaky, sleep: async (ms) => { slept.push(ms); }, loadStyles: noStyles });
   assert.equal(slept.length, 1);
   assert.equal(sum.creature.written, 3);
-  assert.equal(writes.every((w) => w.opts.boxOnly === true), true);
   assert.equal(writes.every((w) => w.opts.cue === 'hit'), true, 'cue is passed for sfx slots');
   assert.equal(writes.every((w) => w.opts.expectActiveId === null), true, 'a missing slot expects NO active prompt');
 });
 
-test('--box-only gives up after a bounded number of consecutive busy waits', { skip }, async (t) => {
+test('it gives up after a bounded number of consecutive busy waits', { skip }, async (t) => {
   const { pool, keys } = await setup(t, 1);
   let calls = 0;
   const slept = [];
   const logs = [];
-  await run(pool, { kinds: ['creature'], keys, boxOnly: true }, {
+  await run(pool, { kinds: ['creature'], keys }, {
     log: (l) => logs.push(l),
     write: async () => { calls += 1; return { ok: false, busy: true, error: 'text service answered 503' }; },
     sleep: async (ms) => { slept.push(ms); },
     loadStyles: noStyles,
   });
-  assert.equal(slept.length, BOX_ONLY_BUSY_WAIT_LIMIT, 'waits exactly the limit, never forever');
-  assert.equal(calls, BOX_ONLY_BUSY_WAIT_LIMIT + 1);
-  assert.ok(logs.some((l) => new RegExp(`busy, waiting \\(wait 3/${BOX_ONLY_BUSY_WAIT_LIMIT}, \\d+s elapsed\\)`).test(l)), 'running count + elapsed are logged');
-  assert.ok(logs.some((l) => /stopping: the text box stayed busy or unreachable/.test(l)), 'the stop is logged');
+  assert.equal(slept.length, BUSY_WAIT_LIMIT, 'waits exactly the limit, never forever');
+  assert.equal(calls, BUSY_WAIT_LIMIT + 1);
+  assert.ok(logs.some((l) => new RegExp(`busy, waiting \\(wait 3/${BUSY_WAIT_LIMIT}, \\d+s elapsed\\)`).test(l)), 'running count + elapsed are logged');
+  assert.ok(logs.some((l) => /stopping: the text model stayed busy or unreachable/.test(l)), 'the stop is logged');
 });
 
 test('5 consecutive non-busy failures stop the run', { skip }, async (t) => {
@@ -121,7 +120,7 @@ test('a success in between resets the consecutive-failure counter', { skip }, as
     const outcome = outcomes[calls.length];
     calls.push(target);
     return outcome === 'ok'
-      ? { ok: true, row: { via: 'box', text: `r${calls.length}`, style: null } }
+      ? { ok: true, row: { via: 'forge', text: `r${calls.length}`, style: null } }
       : { ok: false, busy: false, error: 'x' };
   };
   await run(pool, { kinds: ['creature'], keys }, { log: () => {}, write, loadStyles: noStyles });
@@ -137,7 +136,7 @@ test('a success in between resets the consecutive-failure counter', { skip }, as
 // stop.
 test('a slot hand-edited after the snapshot keeps the hand edit', { skip }, async (t) => {
   const { pool, keys } = await setup(t);
-  const tp = { complete: async () => ({ ok: true, json: { entity: 'a model-written beast' }, model: 'q', via: 'box' }) };
+  const tp = { complete: async () => ({ ok: true, json: { entity: 'a model-written beast' }, model: 'q', via: 'forge' }) };
   const handIds = new Map();
   const write = async (db, target, opts) => {
     const hand = await audioPrompts.save(db, target.kind, target.key, target.slot, { text: 'typed by an admin' }, { expectActiveId: null });
@@ -166,7 +165,7 @@ test('a slot hand-edited after the snapshot keeps the hand edit', { skip }, asyn
 test('--stale rewrite passes the stored hint and the stale row id', { skip }, async (t) => {
   const { pool, keys } = await setup(t, 1);
   const row = await audioPrompts.save(pool, 'creature', keys[0], 'hurt', {
-    text: 'old words', sourceInput: 'a context that no longer matches', hint: 'more squeaky', model: 'q', via: 'box',
+    text: 'old words', sourceInput: 'a context that no longer matches', hint: 'more squeaky', model: 'q', via: 'forge',
   });
   const writes = [];
   const sum = await run(pool, { kinds: ['creature'], keys, stale: true }, { log: () => {}, write: okWrite(writes), loadStyles: noStyles });

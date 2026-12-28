@@ -70,7 +70,6 @@ test('POST regenerate writes a Sprite-tab version and answers the new prompt', {
     kind: 'entity', key: WOLF, prompt: `lean ${WOLF} mid-stride`, source: 'description', model: 'fake-qwen',
   });
   assert.equal(describer.calls.length, 1, 'one attempt');
-  assert.equal(describer.calls[0].opts.boxOnly, true);
   const all = await desc.listAll(pool, 'entity', WOLF);
   assert.equal(all.length, before + 1);
   assert.equal(all[0].origin, 'sprite');

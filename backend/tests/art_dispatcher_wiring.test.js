@@ -405,7 +405,6 @@ test('forced prompt writing uses the GPU box and stores the replacement phrase',
   await d.writePromptForJob({},
     { subject_kind: 'character_appearance', subject_key: 'Archer:2' },
     { subjects, describer, descriptionStore });
-  assert.equal(calls[0][2].boxOnly, true);
   assert.deepEqual(calls[1], ['store', 'character_appearance', 'Archer:2', {
     text: 'battle-worn archer with a longbow', length: 'medium', model: 'gpu-llm',
     sourcePrompt: 'an archer hero',

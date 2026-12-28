@@ -480,12 +480,11 @@ art-describe:
 #   make audio-describe KIND=world,biome               some subject kinds
 #   make audio-describe SLOT=hurt                      one slot name
 #   make audio-describe STALE=1                        rewrite stale prompts only
-#   make audio-describe BOX_ONLY=1                     never use the CPU fallback; wait for the box
 audio-describe:
 	$(COMPOSE) exec -T backend node scripts/describe-audio-slots.js \
 		$(if $(KIND),--kind "$(KIND)") $(if $(SLOT),--slot "$(SLOT)") \
 		$(if $(LIMIT),--limit "$(LIMIT)") $(if $(DRY),--dry-run) \
-		$(if $(STALE),--stale) $(if $(BOX_ONLY),--box-only)
+		$(if $(STALE),--stale)
 
 entities-generate:
 	$(COMPOSE) exec -T backend node scripts/generate-entity-textures.js \

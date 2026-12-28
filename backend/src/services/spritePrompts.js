@@ -108,7 +108,7 @@ async function subjectOr404(db, kind, key) {
   return subject;
 }
 
-// Ask the box's text model for a new prompt. Describer errors (busy included)
+// Ask the text model for a new prompt. Describer errors (busy included)
 // propagate unchanged so the caller can wait and retry. A batch passes the
 // `subject` it already loaded with describerSubjects.
 // `timeoutMs` (the Sprite tab's per-row button) bounds the text-model call: on
@@ -119,7 +119,7 @@ async function regeneratePrompt(db, kind, key, { describer = subjectDescriber, s
     throw httpError(400, `subject ${given.kind} "${given.key}" is not ${kind} "${key}"`);
   }
   const subject = given || await subjectOr404(db, kind, key);
-  const asked = describer.describeSubject(db, subject, { length: 'medium', boxOnly: true, ...(timeoutMs ? { timeoutMs } : {}) });
+  const asked = describer.describeSubject(db, subject, { length: 'medium', ...(timeoutMs ? { timeoutMs } : {}) });
   let timer = null;
   const { text, model } = await (timeoutMs
     ? Promise.race([asked, new Promise((_resolve, reject) => {

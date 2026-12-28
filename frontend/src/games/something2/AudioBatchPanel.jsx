@@ -17,7 +17,7 @@
 import styled from 'styled-components';
 import {
   batchProgress, DRAIN_GROUPS_LABEL, queuedToDiscard, runStopWarning, groupRunningText,
-  drainPhaseText, waitingText, drainActivity,
+  drainPhaseText, drainActivity,
 } from './audioBatch.js';
 import {
   useStartAudioDrain, useStopAudioDrain, useRetryAudioFailures, useClearAudioJobs,
@@ -55,10 +55,6 @@ const Current = styled.p`
 const Activity = styled.div`
   margin: 0 0 0.5rem; font-size: 0.8rem; color: var(--s2-text-muted);
   p { margin: 0 0 0.2rem; }
-`;
-const Waiting = styled.p`
-  margin: 0 0 0.5rem; font-size: 0.85rem; color: var(--s2-warning, var(--s2-text));
-  span { display: block; font-size: 0.78rem; color: var(--s2-text-muted); word-break: break-word; }
 `;
 const Controls = styled.div`display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;`;
 const Button = styled.button`
@@ -105,7 +101,6 @@ function AudioBatchPanel({
   const discardable = queuedToDiscard({ run, stats });
   const stopWarning = runStopWarning(run);
   const phaseText = drainPhaseText(run);
-  const waiting = waitingText(run);
   const activity = drainActivity({ run, stats });
 
   return (
@@ -151,12 +146,6 @@ function AudioBatchPanel({
 
       {/* The drain pauses (never fails a job) while the box refuses a model
           switch; this is the only place an admin can see why nothing moves. */}
-      {waiting && (
-        <Waiting role="status">
-          {waiting.line}
-          {waiting.reason && <span>{waiting.reason}</span>}
-        </Waiting>
-      )}
 
       {activity && activity.step && (
         <Activity role="status"><p>{activity.step}</p></Activity>

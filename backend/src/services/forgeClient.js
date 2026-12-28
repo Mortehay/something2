@@ -53,12 +53,12 @@ function createForgeClient({ url, token, fetchImpl = fetch } = {}) {
     return { res, buffer: read.buffer };
   }
 
-  async function call(tool, args = {}) {
+  async function call(tool, args = {}, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
     const { buffer } = await request(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }),
-    }, CALL_TIMEOUT_MS, MAX_ANSWER_BYTES);
+    }, timeoutMs, MAX_ANSWER_BYTES);
     const unreadable = () => new ForgeError('bad_response', `Forge Assets gave an answer to ${tool} that could not be read.`);
     let result;
     try { result = parseMessage(buffer.toString('utf8')).result; } catch (_) { throw unreadable(); }

@@ -240,20 +240,6 @@ export function drainPhaseText(run) {
   return null;
 }
 
-// Plan 2026-10-03: while the box refuses a model switch (busy, or a model
-// pinned in the box UI) the drain pauses and retries -- run.waiting is
-// { model, reason, since } then, else null. `since` is an ISO timestamp,
-// shown as local hh:mm; an unparseable one is left out rather than "NaN:NaN".
-export function waitingText(run) {
-  const w = run && run.waiting;
-  if (!w) return null;
-  const at = w.since ? new Date(w.since) : null;
-  const since = at && !Number.isNaN(at.getTime())
-    ? ` (since ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')})`
-    : '';
-  return { line: `Waiting for box: ${w.model || 'unknown model'}${since}`, reason: w.reason || null };
-}
-
 // "1m 05s" / "42s" / "2h 03m" for a non-negative millisecond span.
 export function formatSpan(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));

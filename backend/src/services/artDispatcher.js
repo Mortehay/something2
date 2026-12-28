@@ -427,9 +427,7 @@ async function runOne(db, job, {
   };
 }
 
-// Write a fresh model-authored subject phrase before image generation. Forced
-// batches use boxOnly: no CPU fallback, but any active text provider (the GPU
-// box, Ollama or an OpenAI-compatible one) may write it.
+// Write a fresh model-authored subject phrase before image generation.
 async function writePromptForJob(db, job, {
   subjects = catalogSubjects,
   describer = subjectDescriber,
@@ -446,9 +444,7 @@ async function writePromptForJob(db, job, {
   if (!subject) {
     throw new Error(`subject ${job.subject_kind}/${job.subject_key} is no longer in the catalogue`);
   }
-  const written = await describer.describeSubject(db, subject, {
-    length: 'medium', boxOnly: true,
-  });
+  const written = await describer.describeSubject(db, subject, { length: 'medium' });
   await descriptionStore.replace(db, job.subject_kind, job.subject_key, {
     text: written.text, length: 'medium', model: written.model,
     sourcePrompt: subject.basePrompt,

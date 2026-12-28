@@ -113,7 +113,7 @@ function fixedMusic(catalog, kind, key, clipKind) {
 async function writeSlotPrompt(db, {
   kind, key, slot, hint = null,
 }, {
-  tp = defaultTp, store = defaultStore, catalog, cue = null, boxOnly = false, expectActiveId,
+  tp = defaultTp, store = defaultStore, catalog, cue = null, expectActiveId,
 } = {}) {
   const clipKind = slotKind(kind, slot);
   if (!clipKind) return { ok: false, error: 'unknown subject or slot' };
@@ -141,7 +141,7 @@ async function writeSlotPrompt(db, {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
-    const r = await tp.complete(db, request, { boxOnly });
+    const r = await tp.complete(db, request);
     if (!r.ok) return { ok: false, error: r.error, busy: Boolean(r.busy), via: r.via };
     const good = validate(clipKind, r.json, allowed);
     if (good) {

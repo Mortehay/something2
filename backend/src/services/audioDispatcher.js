@@ -17,16 +17,11 @@
 //       1. write every pending prompt with the text model;
 //       2. make the sounds of each drain group, in DRAIN_ORDER;
 //       3. repeat, until both phases come up empty.
-//     Work enqueued during phase 2 waits for the next cycle. The text model's
-//     box holds one model at a time: a switch it refuses (409: something else
-//     is queued or pinned) PAUSES the drain -- visible as `waiting` -- and is
-//     retried; it never fails a job.
+//     Work enqueued during phase 2 waits for the next cycle.
 const audioJobQueue = require('./audioJobQueue');
 const audioGeneration = require('./audioGeneration');
 const { subjectExists, cueFor } = require('./audioSubjects');
 const { createForgeAudio } = require('./forgeAudio');
-const rap = require('./remoteAudioProvider');
-const aiProviders = require('./aiProviders');
 const textProvider = require('./textProvider');
 const audioPrompts = require('./audioPrompts');
 const { writeSlotPrompt } = require('./audioPromptWriter');
@@ -67,21 +62,8 @@ const MAX_WAIT_MS = () => envInt('AUDIO_DRAIN_MAX_WAIT_MS', 60000);
 // database instead of an actual wait.
 const MIN_IDLE_WAIT_MS = 250;
 
-// The first wait after the box refuses a model switch; it doubles per refusal
-// up to MAX_WAIT_MS. There is no limit on how long the drain waits (plan
-// 2026-10-03: a box pinned by hand pauses the run until it is unpinned or
-// the run is stopped) -- it is visible as runStatus().waiting.
-const SWITCH_WAIT_MS = () => envInt('AUDIO_SWITCH_WAIT_MS', 5000);
-// A prompt job with no active text provider fails with this, rather than
-// waiting: waiting cannot fix configuration.
-const NO_TEXT_PROVIDER = 'no text provider — add one under AI Providers';
-// Same for an active text provider whose model is blank: there is no brain
-// model to switch the box to, and waiting cannot fix that either.
-const NO_TEXT_MODEL = 'the text provider has no model set';
-
 // The default prompt step for one claimed prompt job: the real writer
-// (audioPromptWriter.writeSlotPrompt), box only -- there is no silent CPU
-// fallback in a batch. `cache` lives for one prompt phase, so the catalog
+// (audioPromptWriter.writeSlotPrompt). `cache` lives for one prompt phase, so the catalog
 // snapshot is read once per phase, not once per job.
 // A job that is not forced and whose slot gained a non-empty prompt since it
 // was queued has nothing left to write: it is reported written without a
@@ -99,7 +81,6 @@ async function writeJobPrompt(db, job, deps, cache) {
     tp: deps.tp,
     catalog: cache.catalog,
     cue,
-    boxOnly: true,
     // A hand edit saved while the model writes wins (writeSlotPrompt returns
     // { conflict }), forced or not.
     expectActiveId: before ? before.id : null,
@@ -125,11 +106,7 @@ const REAL_DEPS = {
   subjectExists,
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   now: () => Date.now(),
-  // The phases (plan 2026-10-03). switchModel is the box's model gateway;
-  // the text provider is loaded the way textProvider.complete loads it; tp is
-  // what the default writePrompt hands the real writer.
-  switchModel: rap.switchModel,
-  loadTextProvider: (db) => aiProviders.loadActiveProviderWithSecret(db, 'text'),
+  // What the default writePrompt hands the real writer.
   tp: textProvider,
   writePrompt: writeJobPrompt,
 };
@@ -188,10 +165,6 @@ async function bookkeep(db, deps, self, job, write) {
   }
 }
 
-// The text model's box saying "not now" (409/503), not that anything is wrong.
-function isBusy(result) {
-  return Boolean(result.retryable) && (result.status === 409 || result.status === 503);
-}
 const errorText = (err) => (err && err.message ? err.message : String(err));
 
 // --- The drain --------------------------------------------------------------
@@ -216,7 +189,6 @@ function runStatus() {
       error: null,
       requeued_orphans: 0,
       phase: null,
-      waiting: null,
       prompts_written: 0,
       last_progress_at: null,
       scope: null,
@@ -237,7 +209,6 @@ function runStatus() {
     // 'prompt' | 'audio' while a phase runs, else null.
     phase: run.phase || null,
     // { model, reason, since } while the box refuses a model switch.
-    waiting: run.waiting ? { ...run.waiting } : null,
     // Liveness for the panel: prompts this run wrote (the done count does
     // not move during the prompt phase) and when a job last finished in any
     // way -- done, prompt written, retried or failed.
@@ -337,7 +308,6 @@ function startDrain(db, opts = {}) {
     error: null,
     requeuedOrphans: 0,
     phase: null,
-    waiting: null,
     promptsWritten: 0,
     lastProgressAt: null,
     batchIds: opts.batchId ? [opts.batchId] : null,
@@ -347,49 +317,6 @@ function startDrain(db, opts = {}) {
   // the whole drain, this is reset on every success (spec: "reset the
   // consecutive-failure count") and is only what the breaker looks at.
   let consecutiveFailures = 0;
-
-  // --- Model switching ------------------------------------------------------
-  //
-  // `settledModel` is the model this drain last switched the text box to in
-  // the current prompt phase; a switch to it again is skipped until a call is
-  // refused, which clears it.
-  let settledModel = null;
-
-  // Make `model` the box's model. True once it is (or once the box answered
-  // something other than busy -- an old box with no gateway, say: the drain
-  // then goes ahead and the call itself reports what is wrong), false when
-  // the drain was stopped while waiting. A busy refusal (409/503) waits with
-  // a doubling backoff, as long as it takes, with run.waiting set so the UI
-  // shows it. Never force mode (rap.switchModel never sends it).
-  async function ensureModel(model, provider) {
-    if (!model || !provider) return true;
-    if (settledModel === model) return true;
-    let delay = SWITCH_WAIT_MS();
-    for (;;) {
-      if (self.stopping) return false;
-      let r;
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        r = await deps.switchModel(provider, model);
-      } catch (err) {
-        r = { ok: false, error: errorText(err) };
-      }
-      if (r.ok || !isBusy(r)) {
-        if (!r.ok) console.warn(`audio drain: switching the box to ${model} failed, going ahead without it: ${r.error}`);
-        settledModel = model;
-        self.waiting = null;
-        return true;
-      }
-      if (!self.waiting || self.waiting.model !== model) {
-        self.waiting = { model, reason: String(r.error), since: new Date().toISOString() };
-      } else {
-        self.waiting.reason = String(r.error);
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await sleepSliced(delay, self, deps);
-      delay = Math.min(delay * 2, MAX_WAIT_MS());
-    }
-  }
 
   // A provider fault just happened: 'breaker' when it is the one that trips.
   function recordFault() {
@@ -423,7 +350,7 @@ function startDrain(db, opts = {}) {
   //     to the queue for the audio phase (attempt refunded);
   //   busy -> refunded, backoff and pause, exactly as a busy audio call;
   //   anything else -> failed with the writer's own error.
-  async function runPrompt(job, textProv, cache) {
+  async function runPrompt(job, cache) {
     self.current = {
       id: job.id,
       subject_kind: job.subject_kind,
@@ -436,20 +363,11 @@ function startDrain(db, opts = {}) {
     let r;
     try {
       // A job that is not forced and whose slot gained a non-empty prompt
-      // since it was queued has nothing left to write -- checked before the
-      // text provider, so a missing one does not fail a job that needs none.
+      // since it was queued has nothing left to write.
       const before = job.force_prompt ? null : await audioPrompts.getActive(db, job.subject_kind, job.subject_key, job.slot);
       if (before && before.text) r = { ok: true, row: before, skipped: true };
     } catch (err) {
       r = { ok: false, error: errorText(err) };
-    }
-    if (!r && !textProv) {
-      await failJob(job, { error: NO_TEXT_PROVIDER, retryable: false });
-      return undefined;
-    }
-    if (!r && !textProv.model) {
-      await failJob(job, { error: NO_TEXT_MODEL, retryable: false });
-      return undefined;
     }
     if (!r) {
       try {
@@ -468,7 +386,6 @@ function startDrain(db, opts = {}) {
       return undefined;
     }
     if (r.busy) {
-      settledModel = null;
       await failJob(job, { error: r.error, retryable: true }, { refundAttempt: true });
       return 'pause';
     }
@@ -538,22 +455,14 @@ function startDrain(db, opts = {}) {
   async function promptPhase() {
     if (!(await deps.queue.hasClaimable(db, { phase: 'prompt', batchIds: self.batchIds }))) return 'idle';
     self.phase = 'prompt';
-    const textProv = await deps.loadTextProvider(db);
-    // /api/text/models lists ids without the gateway's prefix (plan Task 0).
-    // Only the box text provider sits behind the model gateway; any other
-    // adapter (Ollama, OpenAI-compatible) is called directly, no switch.
-    const textModel = textProv && textProv.model && textProvider.isBoxText(textProv) ? `brain:${textProv.model}` : null;
     const cache = {};
-    settledModel = null; // a phase boundary always switches (see settledModel)
     for (;;) {
       if (self.stopping) return 'stopped';
-      // eslint-disable-next-line no-await-in-loop
-      if (textModel && !(await ensureModel(textModel, textProv))) return 'stopped';
       // eslint-disable-next-line no-await-in-loop
       const job = await deps.queue.claimNext(db, { phase: 'prompt', batchIds: self.batchIds });
       if (!job) return 'ran';
       // eslint-disable-next-line no-await-in-loop
-      const next = await runPrompt(job, textProv, cache);
+      const next = await runPrompt(job, cache);
       self.current = null;
       // eslint-disable-next-line no-await-in-loop
       if ((await afterClaim(next)) === 'stopped') return 'stopped';
@@ -629,7 +538,6 @@ function startDrain(db, opts = {}) {
     } finally {
       self.current = null;
       self.phase = null;
-      self.waiting = null;
       self.running = false;
       self.finishedAt = new Date().toISOString();
     }
@@ -649,6 +557,4 @@ module.exports = {
   __resetRun,
   __setDeps,
   ready,
-  NO_TEXT_PROVIDER,
-  NO_TEXT_MODEL,
 };

@@ -38,9 +38,9 @@ function fakeStoreThrows(err) {
   return { saved: [], save: async () => { throw err; } };
 }
 
-test('music: schema enum is the box styles; stored with source_input and via', async () => {
+test('music: schema enum is our styles; stored with source_input and via', async () => {
   const store = fakeStore();
-  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'warm lute over soft drums' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'warm lute over soft drums' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music', hint: 'darker' },
     { tp, store, catalog: CAT });
   assert.equal(r.ok, true, r.error);
@@ -51,14 +51,14 @@ test('music: schema enum is the box styles; stored with source_input and via', a
   assert.match(req.prompt, /Admin hint: darker/);
   assert.deepEqual(store.saved[0], {
     kind: 'world', key: 'Vale', slot: 'music', style: 'village', text: 'warm lute over soft drums',
-    sourceInput: 'world "Vale"; type: overworld village; regions: Meadow; levels 1-5; slot: music', hint: 'darker', model: 'q', via: 'box',
+    sourceInput: 'world "Vale"; type: overworld village; regions: Meadow; levels 1-5; slot: music', hint: 'darker', model: 'q', via: 'forge',
   });
 });
 
 // Live 2026-10-04: with one shared system prompt, "music" answers described
 // ambience ("icy wind", "dripping water"). Each kind now gets its own.
 test('ambience gets its own system prompt, and the music one is about music only', async () => {
-  const tp = fakeTp([{ ok: true, json: { style: 'night', prompt: 'crickets, distant owl' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: { style: 'night', prompt: 'crickets, distant owl' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'ambience' },
     { tp, store: fakeStore(), catalog: CAT });
   assert.equal(r.ok, true, r.error);
@@ -80,7 +80,7 @@ const ROOM_CAT = { ...CAT, worlds: new Map(ROOMS) };
 const DUNGEON = STYLES.music.dungeon;
 
 async function roomRequest(key) {
-  const answer = { ok: true, json: { style: 'dungeon', prompt: 'x' }, model: 'q', via: 'box' };
+  const answer = { ok: true, json: { style: 'dungeon', prompt: 'x' }, model: 'q', via: 'forge' };
   const tp = fakeTp([answer]);
   await w.writeSlotPrompt({}, { kind: 'world', key, slot: 'music' }, { tp, store: fakeStore(), catalog: ROOM_CAT });
   return tp.calls[0].req;
@@ -111,7 +111,7 @@ test('world music: one featured instrument and mood per world, stable, and varie
 
 test('sfx: entity contract, no style, cue in the context', async () => {
   const store = fakeStore();
-  const tp = fakeTp([{ ok: true, json: { entity: 'a snarling grey wolf' }, model: 'q', via: 'fallback' }]);
+  const tp = fakeTp([{ ok: true, json: { entity: 'a snarling grey wolf' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'creature', key: 'Wolf', slot: 'hurt' },
     { tp, store, catalog: CAT, cue: 'hit' });
   assert.equal(r.ok, true, r.error);
@@ -120,13 +120,13 @@ test('sfx: entity contract, no style, cue in the context', async () => {
   assert.match(tp.calls[0].req.prompt, /sound cue: hit/);
   assert.equal(store.saved[0].style, null);
   assert.equal(store.saved[0].text, 'a snarling grey wolf');
-  assert.equal(store.saved[0].via, 'fallback');
+  assert.equal(store.saved[0].via, 'forge');
 });
 
 for (const [label, bad] of [
-  ['json null', { ok: true, json: null, text: 'Sure! here', model: 'q', via: 'box' }],
-  ['style not in list', { ok: true, json: { style: 'jazz', prompt: 'x' }, model: 'q', via: 'box' }],
-  ['empty prompt', { ok: true, json: { style: 'village', prompt: '   ' }, model: 'q', via: 'box' }],
+  ['json null', { ok: true, json: null, text: 'Sure! here', model: 'q', via: 'forge' }],
+  ['style not in list', { ok: true, json: { style: 'jazz', prompt: 'x' }, model: 'q', via: 'forge' }],
+  ['empty prompt', { ok: true, json: { style: 'village', prompt: '   ' }, model: 'q', via: 'forge' }],
 ]) {
   test(`${label}: one retry, then fail WITHOUT storing`, async () => {
     const store = fakeStore();
@@ -140,7 +140,7 @@ for (const [label, bad] of [
 
 test('bad then good: stores the good one', async () => {
   const store = fakeStore();
-  const tp = fakeTp([{ ok: true, json: null, model: 'q', via: 'box' }, { ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: null, model: 'q', via: 'forge' }, { ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music' }, { tp, store, catalog: CAT });
   assert.equal(r.ok, true);
   assert.equal(store.saved.length, 1);
@@ -148,11 +148,10 @@ test('bad then good: stores the good one', async () => {
 
 test('provider failure is not retried and carries busy/via', async () => {
   const store = fakeStore();
-  const tp = fakeTp([{ ok: false, error: 'text service answered 409', busy: true, via: 'box' }]);
-  const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music' }, { tp, store, catalog: CAT, boxOnly: true });
-  assert.deepEqual({ ok: r.ok, busy: r.busy, via: r.via }, { ok: false, busy: true, via: 'box' });
+  const tp = fakeTp([{ ok: false, error: 'Forge Assets did not answer.', busy: true, via: 'forge' }]);
+  const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music' }, { tp, store, catalog: CAT });
+  assert.deepEqual({ ok: r.ok, busy: r.busy, via: r.via }, { ok: false, busy: true, via: 'forge' });
   assert.equal(tp.calls.length, 1);
-  assert.equal(tp.calls[0].opts.boxOnly, true);
 });
 
 test('every style the world rule can give is one of ours', () => {
@@ -173,7 +172,7 @@ test('unknown subject: fails without calling the model', async () => {
 
 test('sfx: whitespace-only entity, one retry, then fail WITHOUT storing', async () => {
   const store = fakeStore();
-  const bad = { ok: true, json: { entity: '   ' }, model: 'q', via: 'box' };
+  const bad = { ok: true, json: { entity: '   ' }, model: 'q', via: 'forge' };
   const tp = fakeTp([bad, bad]);
   const r = await w.writeSlotPrompt({}, { kind: 'creature', key: 'Wolf', slot: 'hurt' },
     { tp, store, catalog: CAT, cue: 'hit' });
@@ -186,11 +185,11 @@ test('store.save rejects with a 409 conflict: no retry, ok:false, conflict:true'
   const err = new Error('this prompt was changed by someone else; reload it');
   err.status = 409;
   const store = fakeStoreThrows(err);
-  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music' }, { tp, store, catalog: CAT });
   assert.deepEqual(
     { ok: r.ok, conflict: r.conflict, busy: r.busy, via: r.via },
-    { ok: false, conflict: true, busy: false, via: 'box' },
+    { ok: false, conflict: true, busy: false, via: 'forge' },
   );
   assert.match(r.error, /changed by someone else/);
   assert.equal(tp.calls.length, 1, 'no retry on a store failure');
@@ -198,12 +197,12 @@ test('store.save rejects with a 409 conflict: no retry, ok:false, conflict:true'
 
 test('store.save rejects with a non-conflict error: ok:false, error mentions could not store', async () => {
   const store = fakeStoreThrows(new Error('connection terminated'));
-  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: { style: 'village', prompt: 'ok' }, model: 'q', via: 'forge' }]);
   const r = await w.writeSlotPrompt({}, { kind: 'world', key: 'Vale', slot: 'music' }, { tp, store, catalog: CAT });
   assert.equal(r.ok, false);
   assert.equal(r.conflict, undefined);
   assert.equal(r.busy, false);
-  assert.equal(r.via, 'box');
+  assert.equal(r.via, 'forge');
   assert.match(r.error, /could not store/);
   assert.equal(tp.calls.length, 1, 'no retry on a store failure');
 });
@@ -215,7 +214,7 @@ test('store.save rejects with a non-conflict error: ok:false, error mentions cou
 for (const [label, expectActiveId] of [['an id', '42'], ['null (no prompt seen)', null]]) {
   test(`expectActiveId ${label} is passed to store.save`, async () => {
     const store = fakeStore();
-    const tp = fakeTp([{ ok: true, json: { entity: 'a grey wolf' }, model: 'q', via: 'box' }]);
+    const tp = fakeTp([{ ok: true, json: { entity: 'a grey wolf' }, model: 'q', via: 'forge' }]);
     const r = await w.writeSlotPrompt({}, { kind: 'creature', key: 'Wolf', slot: 'hurt' },
       { tp, store, catalog: CAT, cue: 'hit', expectActiveId });
     assert.equal(r.ok, true, r.error);
@@ -225,7 +224,7 @@ for (const [label, expectActiveId] of [['an id', '42'], ['null (no prompt seen)'
 
 test('no expectActiveId given: store.save is told not to check (undefined)', async () => {
   const store = fakeStore();
-  const tp = fakeTp([{ ok: true, json: { entity: 'a grey wolf' }, model: 'q', via: 'box' }]);
+  const tp = fakeTp([{ ok: true, json: { entity: 'a grey wolf' }, model: 'q', via: 'forge' }]);
   await w.writeSlotPrompt({}, { kind: 'creature', key: 'Wolf', slot: 'hurt' }, { tp, store, catalog: CAT, cue: 'hit' });
   assert.equal(store.saveOpts[0].expectActiveId, undefined);
 });

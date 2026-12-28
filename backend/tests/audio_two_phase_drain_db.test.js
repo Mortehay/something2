@@ -5,7 +5,7 @@
 // so an interleaving shows up as a wrong sequence.
 //
 // Real queue, dispatcher, prompt writer (audioPromptWriter + audioPrompts)
-// and generateForSlot against the scratch DB. Faked: the text box's switch,
+// and generateForSlot against the scratch DB. Faked:
 // the text model (tp.complete), forge-assets, the clip store and the sleep.
 // Worlds are inserted per run with a tagged name, so the writer's real catalog
 // lookup finds them; every row this file writes is removed in t.after.
@@ -24,8 +24,6 @@ const { sha1Of } = require('../src/services/audioLibrary');
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'no TEST_DATABASE_URL -- refusing to write to a real database' : false;
 const OGG = fs.readFileSync(path.join(__dirname, 'fixtures/audio/tone.ogg'));
-const BRAIN = 'brain:qwen3.6-35b-a3b';
-const NO_TEXT = 'no text provider — add one under AI Providers';
 
 async function waitIdle(timeoutMs = 10000) {
   const t0 = Date.now();
@@ -76,7 +74,6 @@ test('audio drain in phases', { skip }, async (t) => {
     // One recorder for the whole box + text model, reset per case.
     const calls = [];
     let written = 0;
-    const textProvider = { id: null, modality: 'text', model: 'qwen3.6-35b-a3b', base_url: 'http://box.invalid' };
     const fakeLib = {
       boundClipSha1s: async () => new Set(),
       sha1Of,
@@ -90,21 +87,18 @@ test('audio drain in phases', { skip }, async (t) => {
       },
     };
     const tp = {
-      complete: async (db, req, opts) => {
-        calls.push(opts && opts.boxOnly === true ? 'text' : 'text-NOT-boxOnly');
+      complete: async () => {
+        calls.push('text');
         written += 1;
         return {
-          ok: true, json: { style: 'medieval_fantasy', prompt: `written ${tag} ${written}` }, model: 'qwen3.6-35b-a3b', via: 'box',
+          ok: true, json: { style: 'medieval_fantasy', prompt: `written ${tag} ${written}` }, model: 'qwen3.6-35b-a3b', via: 'forge',
         };
       },
     };
-    const okSwitch = async (p, model) => { calls.push(`switch:${model}`); return { ok: true, json: {} }; };
     const depsWith = (over = {}) => ({
       ready: () => true,
       subjectExists: async () => true,
       sleep: async () => {},
-      switchModel: okSwitch,
-      loadTextProvider: async () => textProvider,
       tp,
       generateForSlot: (db, spec, o) => gen.generateForSlot(db, spec, { ...o, forge, lib: fakeLib }),
       ...over,
@@ -156,7 +150,7 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.equal(s.failed, 0, s.error);
         assert.equal(s.done, 5);
         assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), [
-          `switch:${BRAIN}`, 'text', 'text', 'text',
+          'text', 'text', 'text',
           'generate', 'generate', 'generate', 'generate', 'generate',
         ]);
         const sent = calls.filter((c) => c.startsWith('generate:')).map((c) => c.slice('generate:'.length)).sort();
@@ -168,40 +162,27 @@ test('audio drain in phases', { skip }, async (t) => {
           assert.deepEqual([j.state, j.needs_prompt, j.attempts], ['done', false, 1], `${k}: the prompt claim's attempt was refunded`);
         }
         assert.equal(s.phase, null, 'no phase once the drain has ended');
-        assert.equal(s.waiting, null);
       });
 
-      await t.test('(b) a switch refused 409 twice then accepted ends with 0 failed; waiting is shown while it waits', async () => {
+      await t.test('(b) a busy text model pauses the prompt phase; the job is retried, not failed', async () => {
         reset();
         const k = await world('b1');
         await q.enqueue(pool, [music(k)]);
         let refusals = 0;
-        const seenWaiting = [];
-        d.startDrain(pool, {
-          deps: depsWith({
-            switchModel: async (p, model) => {
-              calls.push(`switch:${model}`);
-              if (refusals < 2) {
-                refusals += 1;
-                return { ok: false, status: 409, retryable: true, error: 'audio service answered 409: a job is queued' };
-              }
-              return { ok: true, json: {} };
-            },
-            sleep: async () => { seenWaiting.push(d.runStatus().waiting); },
-          }),
-        });
+        const busyTp = {
+          complete: async (...a) => {
+            if (refusals < 2) { refusals += 1; return { ok: false, busy: true, error: 'Forge Assets did not answer.', via: 'forge' }; }
+            return tp.complete(...a);
+          },
+        };
+        // The queue's own backoff is a real time in the database, so it is cleared here.
+        const sleep = async () => { await pool.query('UPDATE audio_jobs SET not_before = NULL WHERE subject_key = $1', [k]); };
+        d.startDrain(pool, { deps: depsWith({ tp: busyTp, sleep }) });
         const s = await waitIdle();
         assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.equal(s.failed, 0);
-        assert.equal(s.done, 1);
-        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), [`switch:${BRAIN}`, `switch:${BRAIN}`, `switch:${BRAIN}`, 'text', 'generate']);
-        const w = seenWaiting.find(Boolean);
-        assert.ok(w, 'run.waiting was set during the wait');
-        assert.equal(w.model, BRAIN);
-        assert.match(w.reason, /a job is queued/);
-        assert.ok(!Number.isNaN(Date.parse(w.since)), 'since is a timestamp');
-        assert.equal(s.waiting, null, 'waiting is cleared once the switch went through');
-        assert.equal((await jobOf(k)).state, 'done');
+        assert.deepEqual([s.done, s.failed, refusals], [1, 0, 2]);
+        assert.deepEqual(calls.map((x) => x.replace(/^generate:.*/, 'generate')), ['text', 'generate']);
+        assert.equal((await jobOf(k)).attempts, 1, 'a busy answer costs no attempt');
       });
 
       await t.test('(c) force_prompt replaces a hand-written prompt; the old row stays as history', async () => {
@@ -218,7 +199,7 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.equal(rows.length, 2);
         assert.deepEqual([String(rows[0].id), rows[0].active, rows[0].text], [String(hand.id), false, 'hand written c']);
         assert.equal(rows[1].active, true);
-        assert.equal(rows[1].via, 'box');
+        assert.equal(rows[1].via, 'forge');
         assert.match(rows[1].text, /^written /);
         assert.deepEqual(calls.filter((c) => c.startsWith('generate:')), [`generate:${rows[1].text}`], 'the new prompt is the one generated');
       });
@@ -230,7 +211,7 @@ test('audio drain in phases', { skip }, async (t) => {
         d.startDrain(pool, { deps: depsWith() });
         const s = await waitIdle();
         assert.equal(s.failed, 0, s.error);
-        assert.deepEqual(calls, [`switch:${BRAIN}`, 'text'], 'no generate');
+        assert.deepEqual(calls, ['text'], 'no generate');
         const j = await jobOf(k);
         assert.deepEqual([j.state, j.needs_prompt], ['done', false]);
         const active = await prompts.getActive(pool, 'world', k, 'music');
@@ -258,45 +239,9 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.equal(s.done, 3);
         assert.deepEqual(calls.map((c) => c.replace(/^generate:written.*/, 'generate:written')), [
           'generate:stored e1', 'generate:stored e2',
-          `switch:${BRAIN}`, 'text',
+          'text',
           'generate:written',
         ]);
-      });
-
-      await t.test('(f) with no text provider the prompt job fails with that message; nothing is switched or generated', async () => {
-        reset();
-        const k = await world('f1');
-        await q.enqueue(pool, [music(k)]);
-        d.startDrain(pool, { deps: depsWith({ loadTextProvider: async () => null }) });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.equal(s.failed, 1);
-        assert.deepEqual(calls, []);
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.last_error], ['failed', NO_TEXT]);
-      });
-
-      await t.test('(g) Stop during a 409 wait ends the drain as stopped; the job is not failed', async () => {
-        reset();
-        const k = await world('g1');
-        await q.enqueue(pool, [music(k)]);
-        let sleeps = 0;
-        d.startDrain(pool, {
-          deps: depsWith({
-            switchModel: async (p, model) => {
-              calls.push(`switch:${model}`);
-              return { ok: false, status: 409, retryable: true, error: 'audio service answered 409: pinned' };
-            },
-            sleep: async () => { sleeps += 1; if (sleeps === 3) d.stopDrain(); },
-          }),
-        });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'stopped');
-        assert.equal(s.failed, 0);
-        assert.ok(calls.every((c) => c === `switch:${BRAIN}`), JSON.stringify(calls));
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.attempts], ['queued', 0], 'never claimed, never failed');
-        await pool.query('DELETE FROM audio_jobs WHERE subject_key = $1', [k]);
       });
 
 
@@ -331,35 +276,12 @@ test('audio drain in phases', { skip }, async (t) => {
         assert.deepEqual(row, { style: null, prompt: null }, "the job's own style and prompt were cleared");
       });
 
-      await t.test('an ollama text provider is called directly: the prompt phase makes no switch to a brain: model', async () => {
-        reset();
-        const k = await world('ol1');
-        await q.enqueue(pool, [music(k)]);
-        d.startDrain(pool, { deps: depsWith({ loadTextProvider: async () => ({ ...textProvider, adapter: 'ollama', model: 'llama3:8b' }) }) });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.equal(s.failed, 0, s.error);
-        assert.deepEqual(calls.map((c) => c.replace(/^generate:.*/, 'generate')), ['text', 'generate']);
-      });
-
-      await t.test('a text provider with no model fails its prompt jobs with that reason; nothing waits', async () => {
-        reset();
-        const k = await world('nm1');
-        await q.enqueue(pool, [music(k)]);
-        d.startDrain(pool, { deps: depsWith({ loadTextProvider: async () => ({ ...textProvider, model: '' }) }) });
-        const s = await waitIdle();
-        assert.equal(s.stopped_reason, 'empty', s.error);
-        assert.deepEqual(calls, []);
-        const j = await jobOf(k);
-        assert.deepEqual([j.state, j.last_error], ['failed', 'the text provider has no model set']);
-      });
-
-      await t.test('with no text provider, a slot that gained a prompt since enqueue is not failed', async () => {
+      await t.test('a slot that gained a prompt since it was queued is not written again', async () => {
         reset();
         const k = await world('gp1');
         await q.enqueue(pool, [music(k)]);
         await prompts.save(pool, 'world', k, 'music', { style: 'village', text: 'written meanwhile' });
-        d.startDrain(pool, { deps: depsWith({ loadTextProvider: async () => null }) });
+        d.startDrain(pool, { deps: depsWith() });
         const s = await waitIdle();
         assert.deepEqual([s.done, s.failed], [1, 0], s.error);
         assert.deepEqual(calls, ['generate:written meanwhile']);

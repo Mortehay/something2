@@ -5,12 +5,11 @@
 // RESUMABLE WITH NO CURSOR: a slot with an active prompt is skipped, so the
 // database is the progress and killing the run is safe (same rule as
 // describe-subjects.js). SEQUENTIAL: one text model serves one request at a
-// time, and the box's gateway swaps models -- parallel calls only queue.
+// time.
 //
-// A BUSY BOX DOES NOT STOP THE RUN AT ONCE. Without --box-only a busy box
-// means the CPU fallback answers; with it, the run waits and retries the same
-// slot -- up to BOX_ONLY_BUSY_WAIT_LIMIT waits in a row. A transport error and
-// a timeout are "busy" too, so a box that is off would otherwise be waited on
+// A BUSY MODEL DOES NOT STOP THE RUN AT ONCE: the run waits and retries the same
+// slot, up to BUSY_WAIT_LIMIT waits in a row. A service that is off reads as busy
+// too, so without the limit it would be waited on
 // forever. Five consecutive NON-busy failures stop it (the describer is down;
 // writing 2,300 identical failures into the log helps nobody).
 //
@@ -20,7 +19,7 @@
 // is a 409 from the store, counted as "changed during run" and left alone --
 // a skip, not a failure, so it never feeds the 5-in-a-row stop.
 //
-// UPLOAD-ONLY SLOTS ARE SKIPPED. An sfx slot with no cue on the box (e.g. a
+// UPLOAD-ONLY SLOTS ARE SKIPPED. An sfx slot with no cue (e.g. a
 // boss's own spawn/presence/phase/enrage slots -- creature nearby/attack and
 // attack_type ranged/use gained cues in SOMET-627) can never be generated, so
 // a prompt for it is CPU time for a row nobody sees; they are counted, not
@@ -48,7 +47,7 @@ const { loadPromptCatalog, buildContext, isStale } = require('../src/services/au
 const writer = require('../src/services/audioPromptWriter');
 
 const CONSECUTIVE_FAILURE_LIMIT = 5;
-const BOX_ONLY_BUSY_WAIT_LIMIT = 20;
+const BUSY_WAIT_LIMIT = 20;
 const BUSY_WAIT_MS = () => Number(process.env.AUDIO_DESCRIBE_BUSY_WAIT_MS) || 30000;
 
 function selectSlots(slots, activeByKey, currentByKey, {
@@ -78,12 +77,11 @@ function summarize(results) {
   const seen = {};
   for (const r of results) {
     const k = (out[r.kind] ||= {
-      written: 0, failed: 0, changedDuringRun: 0, box: 0, fallback: 0, duplicates: 0,
+      written: 0, failed: 0, changedDuringRun: 0, duplicates: 0,
     });
     if (r.conflict) { k.changedDuringRun += 1; continue; }
     if (!r.ok) { k.failed += 1; continue; }
     k.written += 1;
-    if (r.via === 'box') k.box += 1; else if (r.via === 'fallback') k.fallback += 1;
     // norm -> the subject keys that wrote it. A duplicate is a text some
     // OTHER subject already wrote; the same subject's second slot is not one.
     const norm = String(r.text || '').trim().toLowerCase();
@@ -140,17 +138,17 @@ async function run(db, opts, { log = console.log, sleep = (ms) => new Promise((r
     const r = await write(db, {
       kind: s.kind, key: s.key, slot: s.slot, hint: snap ? snap.hint : null,
     }, {
-      catalog, cue: cues.get(s.id), boxOnly: Boolean(opts.boxOnly), expectActiveId: snap ? snap.id : null,
+      catalog, cue: cues.get(s.id), expectActiveId: snap ? snap.id : null,
     });
-    if (!r.ok && r.busy && opts.boxOnly) {
+    if (!r.ok && r.busy) {
       if (busyWaits === 0) busySince = Date.now();
       busyWaits += 1;
       const elapsed = Math.round((Date.now() - busySince) / 1000);
-      if (busyWaits > BOX_ONLY_BUSY_WAIT_LIMIT) {
-        log(`stopping: the text box stayed busy or unreachable for ${BOX_ONLY_BUSY_WAIT_LIMIT} waits in a row (${elapsed}s; last: ${r.error})`);
+      if (busyWaits > BUSY_WAIT_LIMIT) {
+        log(`stopping: the text model stayed busy or unreachable for ${BUSY_WAIT_LIMIT} waits in a row (${elapsed}s; last: ${r.error})`);
         break;
       }
-      log(`  busy, waiting (wait ${busyWaits}/${BOX_ONLY_BUSY_WAIT_LIMIT}, ${elapsed}s elapsed): ${r.error}`);
+      log(`  busy, waiting (wait ${busyWaits}/${BUSY_WAIT_LIMIT}, ${elapsed}s elapsed): ${r.error}`);
       await sleep(BUSY_WAIT_MS()); // eslint-disable-line no-await-in-loop
       i -= 1;
       continue;
@@ -183,7 +181,6 @@ function parseArgs(argv) {
     limit: get('--limit') ? Number(get('--limit')) : 0,
     dryRun: argv.includes('--dry-run'),
     stale: argv.includes('--stale'),
-    boxOnly: argv.includes('--box-only'),
   };
 }
 
@@ -198,5 +195,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  selectSlots, summarize, run, parseArgs, allSlots, BOX_ONLY_BUSY_WAIT_LIMIT,
+  selectSlots, summarize, run, parseArgs, allSlots, BUSY_WAIT_LIMIT,
 };

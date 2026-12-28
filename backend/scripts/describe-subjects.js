@@ -14,10 +14,7 @@
 // thing to get out of sync with the only thing that matters, which is which
 // rows exist.
 //
-// SEQUENTIAL ON PURPOSE. ollama serves one model on one runner, so two
-// concurrent requests queue behind each other and only make the per-request
-// timeout more likely to fire. The parallelism that matters is against the GPU
-// box: this is CPU work and can run while a batch generates images.
+// SEQUENTIAL ON PURPOSE. The text model answers one request at a time.
 //
 // IT STOPS ITSELF IF THE MODEL IS GONE. A run over 530 subjects with the
 // describer down would otherwise spend an hour writing 530 identical failures
@@ -30,7 +27,7 @@ const dotenv = require('dotenv');
 const { Pool } = require('pg');
 const { listWithArtState } = require('../src/services/catalogSubjects.js');
 const descriptions = require('../src/services/artPromptDescriptions.js');
-const { describeSubject, LENGTHS, MODEL } = require('../src/services/subjectDescriber.js');
+const { describeSubject, LENGTHS } = require('../src/services/subjectDescriber.js');
 
 // The three kinds the describer has a contract for, and the three that have
 // subjects missing art. Tiles and entities are deliberately out of scope --
@@ -86,7 +83,7 @@ function fmtDuration(ms) {
 // real 7B model on CPU would make the test take longer than the feature.
 async function describeAll(pool, {
   kinds = DEFAULT_KINDS, length = 'medium', dryRun = false, log = console.log,
-  describe = describeSubject, ...select
+  describe = (subject, opts) => describeSubject(pool, subject, opts), ...select
 } = {}) {
   const stats = {
     written: 0, failed: 0, skipped: { hasArt: 0, described: 0, stale: 0, noPrompt: 0 }, elapsedMs: 0,
@@ -227,7 +224,7 @@ if (require.main === module) {
   };
 
   const pool = new Pool({ connectionString: url });
-  console.log(`describing with ${MODEL()} at ${length} length`
+  console.log(`describing at ${length} length`
     + `${opts.dryRun ? ' [DRY RUN -- nothing is stored]' : ''}`);
   describeAll(pool, opts)
     .then((s) => {

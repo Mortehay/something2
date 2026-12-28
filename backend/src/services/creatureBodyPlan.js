@@ -1,6 +1,6 @@
 'use strict';
 
-// Which body each creature is drawn with, decided by the text LLM from its name
+// Which body each creature is drawn with, decided by the text model from its name
 // and prompt. The prompts are often vague ("a lean beast creature"), so this is
 // partly a guess: an admin's correction (source 'admin') is never overwritten.
 const textProvider = require('./textProvider.js');
@@ -10,6 +10,8 @@ const textProvider = require('./textProvider.js');
 const BODY_PLANS = Object.freeze(['humanoid', 'quadruped', 'other', 'blob', 'multileg']);
 // Bodies the box is told about, and whose echo it must return.
 const NON_HUMANOID = Object.freeze(['quadruped', 'blob', 'multileg']);
+// The service answers with at most 1000 tokens, so a chunk must fit in that.
+const TOKENS_PER_CREATURE = 24;
 const CLASSIFY_CHUNK = 40;
 // Both need hands, so the box refuses them on a four-legged body.
 const QUADRUPED_EXCLUDED_ACTIONS = Object.freeze(['cast', 'use']);
@@ -23,21 +25,36 @@ const SYSTEM = [
   'other: the text names a body that is none of these, such as a serpent, bat, bird, floating spirit or an object.',
   'humanoid: the text names an upright figure, such as a guard, warden, keeper, warrior, skeleton, giant, colossus or titan.',
   'undecided: the text names no kind of body, such as "a towering ice-touched creature". Do not guess: answer undecided.',
-  'Answer one line per creature, exactly: <id>=<shape>. No other text.',
+  'Answer with one entry per creature: its id and its shape.',
 ].join('\n');
 
 function buildPrompt(creatures) {
   return creatures.map((c) => `${c.id}: ${c.name} - ${String(c.prompt || '').slice(0, 200)}`).join('\n');
 }
 
-// Line by line, because the box ignores json_schema. An "undecided", missing or
-// unknown answer is left out, so that creature stays unset and draws as today.
-function parseAnswer(text, creatures) {
+const ANSWER_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    creatures: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, shape: { type: 'string', enum: [...BODY_PLANS, 'undecided'] } },
+        required: ['id', 'shape'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['creatures'],
+  additionalProperties: false,
+});
+
+// An "undecided", missing or unknown answer is left out, so that creature stays unset.
+function parseAnswer(json, creatures) {
   const ids = new Set(creatures.map((c) => c.id));
   const out = new Map();
-  for (const line of String(text || '').split('\n')) {
-    const m = line.match(/(\d+)\s*[:=]\s*(humanoid|quadruped|other|blob|multileg)\b/i);
-    if (m && ids.has(Number(m[1]))) out.set(Number(m[1]), m[2].toLowerCase());
+  for (const { id, shape } of Array.isArray(json?.creatures) ? json.creatures : []) {
+    if (ids.has(id) && BODY_PLANS.includes(shape)) out.set(id, shape);
   }
   return out;
 }
@@ -46,7 +63,8 @@ async function classify(db, creatures, { complete = textProvider.complete } = {}
   const r = await complete(db, {
     system: SYSTEM,
     prompt: buildPrompt(creatures),
-    maxTokens: 16 * creatures.length + 32,
+    jsonSchema: ANSWER_SCHEMA,
+    maxTokens: TOKENS_PER_CREATURE * creatures.length + 40,
     temperature: 0,
   });
   if (!r.ok) {
@@ -54,7 +72,7 @@ async function classify(db, creatures, { complete = textProvider.complete } = {}
     err.busy = Boolean(r.busy);
     throw err;
   }
-  return parseAnswer(r.text, creatures);
+  return parseAnswer(r.json, creatures);
 }
 
 // The chosen actions for a body; a four-legged row drops the ones it cannot do.

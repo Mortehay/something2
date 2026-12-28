@@ -160,7 +160,7 @@ test('regeneratePrompt writes a new active version with origin sprite and keeps 
   await sp.savePrompt(pool, 'entity', 'sx_sp_wolf', 'first wolf');
   const out = await sp.regeneratePrompt(pool, 'entity', 'sx_sp_wolf', { describer: d });
   assert.deepEqual(out, { text: 'new entity', model: 'stub' });
-  assert.deepEqual(d.calls[0].opts, { length: 'medium', boxOnly: true });
+  assert.deepEqual(d.calls[0].opts, { length: 'medium' });
   const all = await desc.listAll(pool, 'entity', 'sx_sp_wolf');
   assert.equal(all.length, 2);
   assert.equal(all[0].text, 'new entity');
