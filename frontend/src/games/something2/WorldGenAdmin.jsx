@@ -1,25 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import styled from 'styled-components';
-import {
-  HiOutlineArrowPath, HiOutlineArrowDownTray, HiOutlineTrash,
-  HiOutlineSparkles, HiOutlineExclamationTriangle,
-} from 'react-icons/hi2';
-import {
-  useGeneratedWorlds, useRegionSpec, useRegionPreview, useRegionReport,
-  useCreateRegion, useEditRegion, useDeleteRegion, useDownloadRegion, useSeedRegion,
-  useLocalPreview, useLocalSave,
-} from './useWorldGen.js';
-import {
-  LOCAL_BANNER, isBoxDown, localRequestBody, reportVerdict, saveOutcome, showLocalFallback,
-} from './worldGenLocal.js';
+import { HiOutlineSparkles, HiOutlineExclamationTriangle } from 'react-icons/hi2';
+import { useLocalPreview, useLocalSave } from './useWorldGen.js';
+import { localRequestBody, reportVerdict, saveOutcome } from './worldGenLocal.js';
 import { ACHIEVABLE, nearestAchievable, isMisleading } from './densityTargets.js';
-import AdminLoading from './AdminLoading.jsx';
 
 const AdminContainer = styled.div`
   padding: 2rem; color: var(--s2-text); max-width: 1200px; margin: 0 auto;
   height: 100%; overflow-y: auto; background-color: var(--s2-surface);
 `;
-const Header = styled.div`display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;`;
 const Sub = styled.p`color: var(--s2-text-muted); margin: 0 0 1.5rem; font-size: 0.9rem;`;
 const Button = styled.button`
   background: ${p => p.$bg || 'var(--s2-accent)'}; color: var(--s2-on-accent); border: none; border-radius: 6px;
@@ -41,11 +30,6 @@ const Badge = styled.span`
   background: ${p => p.$bg || 'var(--s2-border)'}; color: var(--s2-on-accent);
   border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.75rem; font-weight: bold;
 `;
-// An error the person has to be able to READ. The whole reason this component
-// keeps a distinct error state instead of rendering an empty list: an auth
-// failure and an unreachable generator otherwise look exactly like "nothing
-// has been generated yet", which is the bug that shipped on the generator's
-// own side and took a while to spot.
 const ErrorBanner = styled.div`
   background: var(--s2-bg-sunken); border: 1px solid var(--s2-danger, #b4423a); border-left-width: 4px;
   border-radius: 6px; padding: 0.9rem 1rem; margin-bottom: 1rem; color: var(--s2-text);
@@ -55,12 +39,6 @@ const Mono = styled.pre`
   background: var(--s2-bg-sunken); border: 1px solid var(--s2-border); border-radius: 6px;
   padding: 0.6rem 0.8rem; overflow-x: auto; font-size: 0.8rem; color: var(--s2-text-secondary); margin: 0.5rem 0 0;
 `;
-const PreviewImg = styled.img`
-  max-width: 100%; image-rendering: pixelated; border: 1px solid var(--s2-border); border-radius: 6px;
-`;
-
-const num = (v, fallback) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : fallback);
-
 // What the number in the box will ACTUALLY produce.
 //
 // `target_per_screen` looks like a dial and is a five-position switch: the
@@ -100,144 +78,14 @@ function AchievablePicks({ onPick }) {
   );
 }
 
-// One screenful per cell is what the generator draws, so the dots in the
-// preview ARE the per-screen count -- which is why this is shown before the
-// download button rather than after it.
-function PreviewPanel({ name, version }) {
-  const { previewUrl, previewError, isLoadingPreview } = useRegionPreview(name, version);
-  if (isLoadingPreview) return <Stat><AdminLoading label="Loading preview…" inline size={16} /></Stat>;
-  if (previewError) {
-    return (
-      <ErrorBanner>
-        <HiOutlineExclamationTriangle size={20} />
-        <div><strong>Preview unavailable.</strong><div>{previewError.message}</div></div>
-      </ErrorBanner>
-    );
-  }
-  if (!previewUrl) return null;
-  return <PreviewImg src={previewUrl} alt={`Preview of ${name}, one cell per screenful`} />;
-}
-
-// The generator's own problems and caveats.
-//
-// It computes these and, until now, nothing in this UI read them -- so a
-// warning it raised deliberately (a region that missed its density target by
-// more than 15%, say) reached nobody. A check whose output no surface consumes
-// has stopped being a check, whatever it prints into its own JSON.
-//
-// `problems` and `caveats` are deliberately distinct on the generator's side:
-// problems gate its `ok` flag, caveats do not, because a labelling or
-// tolerance concern should not fail a region outright. Rendered with that
-// difference intact rather than flattened into one list.
-function ReportPanel({ name, version }) {
-  const { caveats, problems, notes, isLoadingReport, reportError } = useRegionReport(name, version);
-  if (isLoadingReport || reportError) return null;   // the spec panel already reports a dead service
-  if (!caveats.length && !problems.length) return null;
-  return (
-    <div>
-      {problems.length > 0 && (
-        <ErrorBanner>
-          <HiOutlineExclamationTriangle size={20} />
-          <div>
-            <strong>The generator reports {problems.length} problem(s) with this region.</strong>
-            <Mono>{problems.map(p => (typeof p === 'string' ? p : JSON.stringify(p))).join('\n')}</Mono>
-          </div>
-        </ErrorBanner>
-      )}
-      {caveats.length > 0 && (
-        <Mono>{`caveats from the generator (these do not fail the region):\n`
-          + caveats.map(c => `  - ${typeof c === 'string' ? c : JSON.stringify(c)}`).join('\n')
-          + (notes.length ? `\n\n${notes.map(n => `note: ${n}`).join('\n')}` : '')}</Mono>
-      )}
-    </div>
-  );
-}
-
-function SpecPanel({ name }) {
-  const { spec, valid, specErrors, isLoadingSpec, specError } = useRegionSpec(name);
-  if (isLoadingSpec) return <Stat>Checking the spec against this database…</Stat>;
-  if (specError) {
-    return (
-      <ErrorBanner>
-        <HiOutlineExclamationTriangle size={20} />
-        <div><strong>Could not read the spec.</strong><div>{specError.message}</div></div>
-      </ErrorBanner>
-    );
-  }
-  if (!spec) return null;
-  return (
-    <div>
-      <Row>
-        <Badge $bg={valid ? 'var(--s2-accent)' : 'var(--s2-danger, #b4423a)'}>
-          {valid ? 'validates against this database' : `${specErrors.length} validation error(s)`}
-        </Badge>
-        <Stat>{spec.worlds?.length ?? 0} worlds · {spec.links?.length ?? 0} links · topology {spec.topology}</Stat>
-      </Row>
-      {/* Shown in full rather than truncated: these are the lines that get sent
-          back to whoever generated the spec, and a half-quoted error is not
-          actionable. */}
-      {!valid && specErrors.length > 0 && <Mono>{specErrors.join('\n')}</Mono>}
-    </div>
-  );
-}
-
-// Seeding is the most destructive action in the admin UI -- it rewrites the
-// world graph players navigate and removes live doorways the spec does not
-// declare, and one spec per database means seeding a second region strands the
-// first one's worlds. So the confirmation is the region's NAME typed back, not
-// a checkbox: a boolean is too easy to click past.
-function SeedConfirm({ name, onCancel, onSeeded }) {
-  const [typed, setTyped] = useState('');
-  const seed = useSeedRegion();
-  return (
-    <Card>
-      <Row><HiOutlineExclamationTriangle size={20} /><strong>Seed “{name}” into this database?</strong></Row>
-      <Stat>
-        This ADDS the region alongside the maps already in this database — the authored worlds
-        stay, keep their doorways and keep rendering. The game’s entry world is <strong>kept as
-        it is</strong>, so players still start where they start now. Doorways belonging to
-        <em> this spec’s own</em> worlds that it does not declare are removed. The backend must
-        be restarted afterwards.
-      </Stat>
-      <Row>
-        <Label>Type “{name}”</Label>
-        <Input value={typed} onChange={e => setTyped(e.target.value)} placeholder={name} />
-        <Button
-          $bg="var(--s2-danger, #b4423a)"
-          disabled={typed !== name || seed.isPending}
-          onClick={() => seed.mutate({ name }, {
-            onSuccess: (data) => { if (onSeeded) onSeeded(data); onCancel(); },
-          })}
-        >
-          {seed.isPending ? 'Seeding…' : 'Seed it'}
-        </Button>
-        <Button $bg="var(--s2-border)" onClick={onCancel}>Cancel</Button>
-      </Row>
-    </Card>
-  );
-}
-
 const DEFAULT_FORM = {
-  name: '', worlds: 6, target_per_screen: 6, size: 128, chunk_size: 32, biome_cell: 32, theme: '',
+  name: '', worlds: 6, target_per_screen: 6, size: 128, chunk_size: 32, biome_cell: 32,
 };
 
-// The create form's fields, shared by the box form and the local fallback so
-// the two ask for exactly the same thing. The local form has no theme: there
-// is no LLM on this PC to read it.
-function RegionFields({ form, set, showTheme = true }) {
+function RegionFields({ form, set }) {
   return (
     <>
       <Row><Label>Name</Label><Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="emerald-reach" /></Row>
-      {showTheme && (
-        <Row><Label>Theme</Label>
-          <Input
-            style={{ flex: 1, minWidth: 260 }}
-            value={form.theme}
-            onChange={e => set('theme', e.target.value)}
-            placeholder="a green river valley that descends into buried ruins"
-          />
-        </Row>
-      )}
       <Row>
         <Label>Worlds</Label><Input type="number" min="1" value={form.worlds} onChange={e => set('worlds', e.target.value)} />
         <Label>Creatures / screen</Label>
@@ -251,53 +99,6 @@ function RegionFields({ form, set, showTheme = true }) {
         <Label>Biome cell</Label><Input type="number" value={form.biome_cell} onChange={e => set('biome_cell', e.target.value)} />
       </Row>
     </>
-  );
-}
-
-function CreateForm({ onBoxDown }) {
-  const [form, setForm] = useState(DEFAULT_FORM);
-  const create = useCreateRegion();
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-  return (
-    <Card>
-      <strong>Generate a new region</strong>
-      <RegionFields form={form} set={set} />
-      <Row>
-        <Button
-          disabled={!form.name.trim() || create.isPending}
-          onClick={() => create.mutate({
-            name: form.name.trim(),
-            theme: form.theme.trim() || undefined,
-            worlds: num(form.worlds, 6),
-            target_per_screen: num(form.target_per_screen, 6),
-            size: num(form.size, 128),
-            chunk_size: num(form.chunk_size, 32),
-            biome_cell: num(form.biome_cell, 32),
-          }, {
-            onError: (err) => { if (isBoxDown(err) && onBoxDown) onBoxDown(); },
-          })}
-        >
-          <HiOutlineSparkles /> {create.isPending ? 'Generating…' : 'Generate'}
-        </Button>
-        <Stat>Spec generation is arithmetic on the far side — seconds, not minutes.</Stat>
-      </Row>
-    </Card>
-  );
-}
-
-// --- SOMET-644: the local fallback --------------------------------------------
-//
-// Shown only when the box list or create says the box cannot be reached (or is
-// not configured). The backend runs the JS port of the box's rules generator:
-// no LLM biome choice, no preview image. Save writes seeds/maps/<slug>.map.json
-// and the Seed / Export tab's Maps group lists it on its next Export, after
-// which it can be seeded there.
-export function LocalBanner() {
-  return (
-    <ErrorBanner>
-      <HiOutlineExclamationTriangle size={20} />
-      <div><strong>{LOCAL_BANNER}</strong></div>
-    </ErrorBanner>
   );
 }
 
@@ -377,8 +178,8 @@ export function LocalPreviewResult({
   );
 }
 
-function LocalFallback({ onBack }) {
-  const [form, setForm] = useState({ ...DEFAULT_FORM, theme: '' });
+export default function WorldGenAdmin() {
+  const [form, setForm] = useState(DEFAULT_FORM);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const preview = useLocalPreview();
   const save = useLocalSave();
@@ -398,16 +199,16 @@ function LocalFallback({ onBack }) {
     },
   );
   return (
-    <Card>
-      <LocalBanner />
-      <Row>
-        <strong>Generate a region on this PC</strong>
-        {onBack && <Button $bg="var(--s2-border)" onClick={onBack}>Back to GPU box</Button>}
-      </Row>
-      <RegionFields form={form} set={set} showTheme={false} />
+    <AdminContainer>
+      <h2 style={{ margin: '0 0 0.5rem' }}>Generated Worlds</h2>
+      <Sub>
+        Plans a region of connected maps by rules, on this PC. Layout is in tiles, positions in pixels at 100 px per tile.
+      </Sub>
+      <Card>
+      <RegionFields form={form} set={set} />
       <Row>
         <Button disabled={!form.name.trim() || preview.isPending} onClick={generate}>
-          <HiOutlineSparkles /> {preview.isPending ? 'Generating…' : 'Generate locally'}
+          <HiOutlineSparkles /> {preview.isPending ? 'Generating…' : 'Generate'}
         </Button>
         <Stat>Nothing is written until you save.</Stat>
       </Row>
@@ -421,156 +222,7 @@ function LocalFallback({ onBack }) {
         onOverwrite={() => doSave(true)}
         onCancelOverwrite={() => { setConfirmOverwrite(false); save.reset(); }}
       />
-    </Card>
-  );
-}
-
-// Edit sends ONE field. That is the point: the generator carries over every
-// field a PATCH omits, including the biome plan, so raising the creature
-// target must not redraw the region's character.
-function EditForm({ region }) {
-  const [target, setTarget] = useState(region.params?.target_per_screen ?? '');
-  const edit = useEditRegion();
-  return (
-    <Row>
-      <Label>Creatures / screen</Label>
-      <Input type="number" step="0.1" min="0" value={target} onChange={e => setTarget(e.target.value)} />
-      <Button
-        disabled={edit.isPending || String(target) === String(region.params?.target_per_screen ?? '')}
-        onClick={() => edit.mutate({ name: region.name, patch: { target_per_screen: num(target, 0) } })}
-      >
-        {edit.isPending ? 'Rebuilding…' : 'Apply'}
-      </Button>
-      <AchievedNote requested={target} />
-      <Stat>Rebuilds against the same biome plan — the region’s character does not change.</Stat>
-    </Row>
-  );
-}
-
-function RegionCard({ region, selected, onSelect }) {
-  const [confirmSeed, setConfirmSeed] = useState(false);
-  const [seedResult, setSeedResult] = useState(null);
-  const download = useDownloadRegion();
-  const del = useDeleteRegion();
-  const empty = Number(region.empty_worlds) > 0;
-  return (
-    <Card $selected={selected}>
-      <Header>
-        <Row>
-          <strong style={{ fontSize: '1.05rem' }}>{region.name}</strong>
-          {empty && <Badge $bg="var(--s2-danger, #b4423a)">{region.empty_worlds} EMPTY world(s)</Badge>}
-          {region.ok === false && <Badge $bg="var(--s2-danger, #b4423a)">problems reported</Badge>}
-          {region.editable && <Badge>editable</Badge>}
-        </Row>
-        <Button $bg="var(--s2-border)" onClick={() => onSelect(selected ? null : region.name)}>
-          {selected ? 'Hide' : 'Preview'}
-        </Button>
-      </Header>
-      <Row>
-        <Stat>{region.worlds} worlds</Stat>
-        <Stat>· {region.creatures} creatures</Stat>
-        <Stat>· {region.mean_per_screen} per screen (mean)</Stat>
-        {region.params?.theme && <Stat>· “{region.params.theme}”</Stat>}
-      </Row>
-
-      {selected && (
-        <>
-          {/* Keyed on the numbers the generator recomputes, so an edit that
-              rebuilds the region also refetches its picture. */}
-          <PreviewPanel name={region.name} version={`${region.creatures}:${region.mean_per_screen}:${region.worlds}`} />
-          <SpecPanel name={region.name} />
-          <ReportPanel name={region.name} version={`${region.creatures}:${region.mean_per_screen}`} />
-          {region.editable && <EditForm region={region} />}
-          <Row>
-            <Button
-              disabled={download.isPending}
-              onClick={() => download.mutate({ name: region.name })}
-            >
-              <HiOutlineArrowDownTray /> {download.isPending ? 'Writing…' : 'Download to seeds/maps'}
-            </Button>
-            <Button $bg="var(--s2-danger, #b4423a)" onClick={() => setConfirmSeed(true)}>Seed into this database</Button>
-            <Button
-              $bg="var(--s2-border)"
-              disabled={del.isPending}
-              onClick={() => del.mutate({ name: region.name })}
-            >
-              <HiOutlineTrash /> Delete from service
-            </Button>
-          </Row>
-          {download.data?.written && (
-            <Mono>{`wrote ${download.data.written}${download.data.overwrote ? ' (overwrote an existing file)' : ''}\nthen: ${download.data.seedCommand}`}</Mono>
-          )}
-          {confirmSeed && (
-            <SeedConfirm
-              name={region.name}
-              onCancel={() => setConfirmSeed(false)}
-              onSeeded={setSeedResult}
-            />
-          )}
-          {/* What happened to the game's front door, in the route's own words. */}
-          {seedResult?.entry?.note && <Mono>{seedResult.entry.note}</Mono>}
-        </>
-      )}
-    </Card>
-  );
-}
-
-export default function WorldGenAdmin() {
-  const [selected, setSelected] = useState(null);
-  const [createSaidDown, setCreateSaidDown] = useState(false);
-  const [localLatched, setLocalLatched] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const {
-    regions, total, provider, isLoadingRegions, isRefetchingRegions, regionsError, refetchRegions,
-  } = useGeneratedWorlds();
-  const showLocal = showLocalFallback(localLatched, { regionsError, createDown: createSaidDown, dismissed });
-  // Latch once shown, so a refetch that clears the error keeps it (and any
-  // unsaved preview) mounted.
-  useEffect(() => { if (showLocal && !localLatched) setLocalLatched(true); }, [showLocal, localLatched]);
-  // Back: release the latch and suppress the (stale) list error until the
-  // refetch settles; then the fresh outcome decides (showLocalFallback).
-  const backToBox = () => {
-    setLocalLatched(false);
-    setCreateSaidDown(false);
-    setDismissed(true);
-    Promise.resolve(refetchRegions()).finally(() => setDismissed(false));
-  };
-
-  return (
-    <AdminContainer>
-      <Header>
-        <h2 style={{ margin: 0 }}>Generated Worlds</h2>
-        <Button $bg="var(--s2-border)" onClick={() => refetchRegions()} disabled={isRefetchingRegions}>
-          <HiOutlineArrowPath /> {isRefetchingRegions ? 'Refreshing…' : 'Refresh'}
-        </Button>
-      </Header>
-      <Sub>
-        Region specs from the remote world generator{provider ? ` (via AI connector “${provider}”)` : ''}.
-        Layout is in tiles, positions in pixels at 100 px per tile.
-      </Sub>
-
-      {/* Errors are rendered, never collapsed into an empty list. */}
-      {regionsError && (
-        <ErrorBanner>
-          <HiOutlineExclamationTriangle size={20} />
-          <div>
-            <strong>Could not list regions.</strong>
-            <div>{regionsError.message}</div>
-          </div>
-        </ErrorBanner>
-      )}
-
-      <CreateForm onBoxDown={() => setCreateSaidDown(true)} />
-      {showLocal && <LocalFallback onBack={backToBox} />}
-
-      {isLoadingRegions && <Stat><AdminLoading label="Loading regions…" inline size={16} /></Stat>}
-      {!isLoadingRegions && !regionsError && regions.length === 0 && (
-        <Stat>The generator is reachable and holds no regions yet. Generate one above.</Stat>
-      )}
-      {regions.map(r => (
-        <RegionCard key={r.name} region={r} selected={selected === r.name} onSelect={setSelected} />
-      ))}
-      {regions.length > 0 && <Stat>{total} region(s) on the service.</Stat>}
+      </Card>
     </AdminContainer>
   );
 }

@@ -75,8 +75,6 @@ const PUBLIC_GETS = {
   '/api/world-point-kinds': 'catalog the client renders from',
 
   // Art pipeline status + asset bytes.
-  '/api/sprite-capability': 'reports whether image generation is available',
-  '/api/sprite-jobs/:jobId': 'job status polled by the art console',
   '/api/entity-jobs/:jobId': 'job status polled by the art console',
   '/api/tile-jobs/:jobId': 'job status polled by the art console',
   '/api/assets/*': 'serves generated image bytes; guarding these would gate every sprite',

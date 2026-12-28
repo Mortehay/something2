@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Pool } = require('pg');
 const notes = require('../src/services/artPromptNotes.js');
-const { buildObjectPrompt } = require('../src/services/objectPrompt.js');
+const { objectArgs } = require('../src/services/forgePrompt.js');
+
+const promptOf = (phrase, opts = {}) => objectArgs({ phrase, kind: 'prop', seed: 1, ...opts }).prompt;
 
 // SOMET-548. Per-subject prompt corrections.
 //
@@ -41,36 +43,20 @@ function dbTest(name, body) {
 
 // --- The composition, which is the point ----------------------------------
 
-test('a correction reaches the prompt, and lands BEFORE the styling', () => {
-  const p = buildObjectPrompt('a darts', {
-    backdrop: 'flat solid neutral grey background',
-    corrections: ['throwing darts, not a dartboard'],
-  });
-  assert.match(p, /throwing darts, not a dartboard/);
-  // Placement is load-bearing, not cosmetic. The exclusions lead because this
-  // model answers a bare subject with a tileset; a correction appended after
-  // the styling would sit in the weakest position in the prompt -- exactly
-  // where an instruction written BECAUSE the model ignored the intent is least
-  // likely to be honoured.
-  assert.ok(p.indexOf('throwing darts') < p.indexOf('pixel art RPG game asset'),
-    'corrections must precede the styling block');
-  assert.ok(p.indexOf('no other objects') < p.indexOf('throwing darts'),
-    'and sit with the exclusions, after them');
+test('a correction reaches the prompt, after the subject it corrects', () => {
+  const p = promptOf('a set of darts', { corrections: ['throwing darts, not a dartboard'] });
+  assert.ok(p.indexOf('a set of darts') < p.indexOf('throwing darts, not a dartboard'));
 });
 
 test('no corrections leaves the prompt byte-for-byte unchanged', () => {
-  // Every existing caller passes no corrections. If this drifts, every subject
-  // in the catalogue silently changes prompt.
-  const withNone = buildObjectPrompt('a sword', { backdrop: 'X' });
-  const withEmpty = buildObjectPrompt('a sword', { backdrop: 'X', corrections: [] });
-  const withBlank = buildObjectPrompt('a sword', { backdrop: 'X', corrections: ['', '  '] });
-  assert.equal(withEmpty, withNone);
-  assert.equal(withBlank, withNone, 'blank notes must not leave a dangling comma');
+  const withNone = promptOf('a sword');
+  assert.equal(promptOf('a sword', { corrections: [] }), withNone);
+  assert.equal(promptOf('a sword', { corrections: ['', '  '] }), withNone, 'blank notes must not leave a dangling comma');
 });
 
 test('several corrections are joined in order', () => {
-  const p = buildObjectPrompt('a wand', { corrections: ['first fix', 'second fix'] });
-  assert.ok(p.indexOf('first fix') < p.indexOf('second fix'));
+  const p = promptOf('a wand', { corrections: ['first fix', 'second fix'] });
+  assert.ok(p.indexOf('first fix') > 0 && p.indexOf('first fix') < p.indexOf('second fix'));
 });
 
 // --- Storage --------------------------------------------------------------
@@ -214,7 +200,9 @@ dbTest('an avoid note leaves the positive prompt and becomes a negative term',
     // The end of the chain: the composed prompt must not contain the excluded
     // word at all. Appending "grey shadow" to a positive prompt is what
     // conditions a shadow IN, which is the defect this replaces.
-    const prompt = buildObjectPrompt('three throwing darts', { corrections });
+    const args = objectArgs({ phrase: 'three darts', kind: 'prop', corrections, avoid, seed: 1 });
+    const { prompt } = args;
+    assert.match(args.avoid, /grey shadow/);
     assert.ok(prompt.includes('throwing darts, not a dartboard'));
     assert.ok(!prompt.includes('grey shadow'),
       'an exclusion in the positive prompt conditions the thing it names IN');

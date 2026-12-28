@@ -126,9 +126,7 @@ export function useMapConfig() {
   return { mapConfig, isLoadingMapConfig };
 }
 
-// `quiet` leaves the success/error feedback to the caller (the sprite tab's
-// inline form); the Entities tab keeps the toasts.
-export function useCreateEntityType({ quiet = false } = {}) {
+export function useCreateEntityType() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (newEntityType) => {
@@ -147,9 +145,9 @@ export function useCreateEntityType({ quiet = false } = {}) {
       queryClient.invalidateQueries({ queryKey: ['auraEffects'] });
       // SOMET-605: the audio subject list follows the entity catalog.
       queryClient.invalidateQueries({ queryKey: ['audio-subjects'] });
-      if (!quiet) toast.success('Entity type created!');
+      toast.success('Entity type created!');
     },
-    onError: (err) => { if (!quiet) toast.error(`Creation failed: ${err.message}`); }
+    onError: (err) => toast.error(`Creation failed: ${err.message}`)
   });
 }
 

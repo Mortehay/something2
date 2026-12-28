@@ -52,7 +52,7 @@ variable. Only these four are required — the rest are optional and documented
 where they matter:
 
 ```
-POSTGRES_PASSWORD  JWT_SECRET  MINIO_ROOT_PASSWORD  SPRITE_GEN_SHARED_SECRET
+POSTGRES_PASSWORD  JWT_SECRET  MINIO_ROOT_PASSWORD
 ```
 
 Change them if you like; any values work locally **except `JWT_SECRET`**: the
@@ -636,7 +636,6 @@ http://localhost:15173 in your normal Windows browser — WSL2 forwards the port
 | Postgres | `127.0.0.1:15432` | `game_db`, user `user` |
 | Redis | `127.0.0.1:16379` | |
 | MinIO | http://localhost:19001 | console; API on `19000` |
-| sprite-gen | http://localhost:18100 | local Stable Diffusion, optional |
 | ngrok inspector | http://localhost:14040 | only while `make tunnel` is running; loopback-only |
 
 The public tunnel URL is the one `make tunnel` prints — it is not in this table
@@ -679,17 +678,12 @@ ssh rather than connecting to a port.
 - [.ai/commands.md](.ai/commands.md) — full command reference
 - [.ai/stack.md](.ai/stack.md) — tech stack details
 
-## Remote AI image providers
+## Pictures, sprites and sounds
 
-Tile textures and entity sprites can be generated on another machine (a desktop
-running Automatic1111 or similar) instead of the local `sprite-gen` container.
-This side prepares the request, waits, receives the response and stores it;
-**the other machine draws the image or sprite sheet**.
-
-See **[docs/ai-providers.md](docs/ai-providers.md)** for the full round trip —
-the exact request that goes out, the response expected back, where the result is
-stored, sprite-sheet grids, worked Automatic1111 / OpenAI-compatible templates,
-and troubleshooting.
+Everything is made by **forge-assets**, a separate service on the local network. Put its address
+and token in `.env` as `FORGE_ASSETS_URL` and `FORGE_ASSETS_TOKEN`, then restart the backend. The
+admin's **Forge Assets** tab shows whether it is connected and sets the drawing style (the
+"concept") used everywhere. Without it the game runs normally; only making new art and sound is off.
 
 ## Common issues & troubleshooting
 

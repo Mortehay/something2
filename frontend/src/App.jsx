@@ -16,7 +16,7 @@ import GameShell from "./games/something2/GameShell";
 import GameView from "./games/something2/GameView";
 import TileTypesAdmin from "./games/something2/TileTypesAdmin";
 import ArtConsoleAdmin from "./games/something2/ArtConsoleAdmin";
-import SpriteConsoleAdmin from "./games/something2/SpriteConsoleAdmin";
+import SpritesAdmin from "./games/something2/SpritesAdmin";
 import AudioAdmin from "./games/something2/AudioAdmin";
 import EntityTypesAdmin from "./games/something2/EntityTypesAdmin";
 import ItemTypesAdmin from "./games/something2/ItemTypesAdmin";
@@ -30,7 +30,6 @@ import InviteRequestsAdmin from "./games/something2/InviteRequestsAdmin";
 import TunnelsAdmin from "./games/something2/TunnelsAdmin";
 import ImagesAdmin from "./games/something2/ImagesAdmin";
 import ForgeAssetsAdmin from "./games/something2/ForgeAssetsAdmin";
-import SettingsAdmin from "./games/something2/SettingsAdmin";
 // Explicit extension on purpose: playerWorldMap.js sits next to PlayerWorldMap.jsx, and on a
 // case-insensitive filesystem (Windows) an extension-less import resolved to the .js file, so
 // the World Map tab mounted a pure function and rendered nothing.
@@ -96,7 +95,7 @@ function App() {
                       <Route path="admin/progression" element={<ProgressionAdmin />} />
                       <Route path="admin/skill-tree" element={<SkillTreeAdmin />} />
                       <Route path="art" element={<ArtConsoleAdmin />} />
-                      <Route path="sprites" element={<SpriteConsoleAdmin />} />
+                      <Route path="sprites" element={<SpritesAdmin />} />
                       <Route path="audio" element={<AudioAdmin />} />
                       <Route path="board" element={<BoardAdmin />} />
                       <Route path="invites" element={<InviteRequestsAdmin />} />
@@ -104,7 +103,6 @@ function App() {
                       <Route path="images" element={<ImagesAdmin />} />
                       <Route path="seed-export" element={<SeedExportAdmin />} />
                       <Route path="forge-assets" element={<ForgeAssetsAdmin />} />
-                      <Route path="settings" element={<SettingsAdmin />} />
                     </Route>
                   </Route>
                 </Route>

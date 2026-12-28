@@ -41,15 +41,6 @@ test('readAtlas: tail pivot in pixels or normalised; centre pivot is not a tail'
   assert.equal(fx.readAtlas({ pivot: [0, 48], cell: [96, 96] }, { kind: 'projectile', frames: 4 }).tailPivot, true);
   assert.equal(fx.readAtlas({ pivot: { x: 0.5, y: 0.5 } }, { kind: 'beam', frames: 4 }).tailPivot, false);
 });
-test('estimate uses the box-measured warm keyframe per kind, cold first job as the high end', () => {
-  assert.deepEqual(fx.effectEstimate('aura', null), { low: 35.2, typical: 35.2, high: 140.2 });
-  assert.deepEqual(fx.effectEstimate('beam', null), { low: 35.2, typical: 35.2, high: 140.2 });
-  assert.deepEqual(fx.effectEstimate('projectile', null), { low: 35.2, typical: 35.2, high: 140.2 });
-  assert.deepEqual(fx.effectEstimate('burst', null), { low: 35.2, typical: 35.2, high: 140.2 });
-  // this database's own median wins for typical; high never drops below it
-  assert.deepEqual(fx.effectEstimate('aura', 80), { low: 80, typical: 80, high: 140.2 });
-  assert.deepEqual(fx.effectEstimate('aura', 150), { low: 150, typical: 150, high: 150 });
-});
 test('readAtlas falls back to the job values and pixel/string cells work', () => {
   const a = fx.readAtlas({}, { kind: 'burst', frames: 6 });
   assert.deepEqual(a, { frames: 6, fpsHint: null, loop: false, blend: null, tailPivot: false });
@@ -70,12 +61,6 @@ test('readAtlas: absent pivot uses the kind default, present-invalid is null', (
   assert.equal(fx.readAtlas({ pivot: 'bad' }, { kind: 'beam' }).tailPivot, null);
   assert.equal(fx.readAtlas({ pivot: [0, 48], cell: 'junk' }, { kind: 'beam' }).tailPivot, null);
   assert.equal(fx.readAtlas({ pivot: [48, 48] }, { kind: 'beam' }).tailPivot, null);
-});
-
-test('boxRequestFor sends the seed as a number even when pg returns the bigint as a string', () => {
-  const req = fx.boxRequestFor({ id: 1, prompt: 'p', kind: 'burst', frames: 4, size: 64, loop: false, blend: 'alpha', seed: '959603229' });
-  assert.strictEqual(req.seed, 959603229);
-  assert.throws(() => fx.boxRequestFor({ id: 2, seed: '99999999999999999999' }), /safe integer/);
 });
 
 // The five atlases below are VERBATIM from the deployed box (commit 40b29b6, 2026-11-09):
@@ -129,33 +114,4 @@ test('verbatim box atlases: aura and burst are centred, burst plays once, shade_
   assert.equal(bc.sprite_fps, null);
   assert.equal(bc.sprite_stretch, false);
   assert.equal(bc.sprite_frames, 10);
-});
-test('every strip still fits the vfxSprite limits at its largest allowed frame count (beam cell is 4x wide)', () => {
-  for (const s of fx.BATCH_1) {
-    const cellW = s.kind === 'beam' ? s.size * 4 : s.size;
-    assert.ok(fx.effectMaxFrames(s) * cellW <= 8192, s.name);
-    assert.ok((fx.effectMaxFrames(s) + 1) * cellW > 8192 || fx.effectMaxFrames(s) === 64, s.name);
-  }
-  assert.equal(fx.effectMaxFrames(fx.subjectOf('vfx', 'arcane_beam')), 21);
-});
-test('beam frames: 22 rejected, 21 accepted', () => {
-  const beam = fx.subjectOf('vfx', 'arcane_beam');
-  assert.equal(fx.effectTargetError(beam, { frames: 22 }), 'frames must be an integer from 1 to 21');
-  assert.equal(fx.effectTargetError(beam, { frames: 21 }), null);
-});
-test('effectTargetError: frames 1-64 integers, loop boolean, a burst refuses loop:true', () => {
-  const bolt = fx.subjectOf('vfx', 'bolt_fire');
-  assert.equal(fx.effectTargetError(bolt, {}), null);
-  assert.equal(fx.effectTargetError(bolt, { frames: 1, loop: false }), null);
-  assert.equal(fx.effectTargetError(bolt, { frames: 64 }), null);
-  for (const frames of [0, 65, 2.5, '8']) assert.equal(fx.effectTargetError(bolt, { frames }), 'frames must be an integer from 1 to 64', String(frames));
-  assert.equal(fx.effectTargetError(bolt, { loop: 'yes' }), 'loop must be true or false');
-  assert.equal(fx.effectTargetError(fx.subjectOf('vfx', 'spark_hit'), { loop: true }), 'spark_hit is a burst and always plays once');
-  assert.equal(fx.effectTargetError(fx.subjectOf('vfx', 'spark_hit'), { loop: false }), null);
-});
-test('effectJobShape: an aura always loops, a burst never, a bolt takes the override', () => {
-  assert.deepEqual(fx.effectJobShape(fx.subjectOf('aura', 'pack_leader'), { loop: false }), { frames: 8, loop: true });
-  assert.deepEqual(fx.effectJobShape(fx.subjectOf('vfx', 'spark_hit'), {}), { frames: 6, loop: false });
-  assert.deepEqual(fx.effectJobShape(fx.subjectOf('vfx', 'bolt_fire'), { frames: 12, loop: false }), { frames: 12, loop: false });
-  assert.deepEqual(fx.effectJobShape(fx.subjectOf('vfx', 'bolt_fire'), {}), { frames: 8, loop: true });
 });

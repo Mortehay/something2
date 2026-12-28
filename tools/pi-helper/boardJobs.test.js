@@ -91,10 +91,10 @@ test('seed stops at the first refused group, naming the group and reason', async
   assert.match(j.error, /items/);
   assert.match(j.error, /blocked_rows two rows are blocked/);
   const seeded = runner.calls.filter((c) => c.args.includes('seed')).map((c) => c.args[4]);
-  assert.deepEqual(seeded, ['--group=ai_providers', '--group=tile_types', '--group=items']);
+  assert.deepEqual(seeded, ['--group=tile_types', '--group=items']);
 });
 
-test('seed never names art, audio, maps or ai_provider_templates as a sync group', async () => {
+test('seed never names art, audio, or maps as a sync group', async () => {
   // The stub echoes the group it was asked for, so the preview passes and every seed step really runs.
   const runner = stubRunner((n, args) => {
     if (isCount(args)) return result(COUNTS);
@@ -106,7 +106,7 @@ test('seed never names art, audio, maps or ai_provider_templates as a sync group
   const seeded = runner.calls.filter((c) => c.args.includes('seed')).map((c) => c.args.find((a) => a.startsWith('--group=')).slice(8));
   assert.deepEqual(seeded, BOARD_SEED_GROUPS, 'the job ran every board group');
   // Art and audio are separate scripts (not sync groups): they must not appear as one.
-  const forbidden = ['art', 'audio', 'maps', 'ai_provider_templates'];
+  const forbidden = ['art', 'audio', 'maps'];
   assert.ok(runner.calls.length > BOARD_SEED_GROUPS.length);
   for (const c of runner.calls) {
     for (const bad of forbidden) {
@@ -128,7 +128,7 @@ test('readSeedPreview parses rows and refusals', async () => {
   const p = await readSeedPreview(runner);
   assert.equal(p.needsUpdate, false);
   assert.deepEqual(p.groups.map((g) => g.group), BOARD_SEED_GROUPS);
-  assert.deepEqual(p.groups[0], { group: 'ai_providers', add: 1, change: 2, remove: 3, overwrite: 4, blocked: 5, refused: null });
+  assert.deepEqual(p.groups[0], { group: 'tile_types', add: 1, change: 2, remove: 3, overwrite: 4, blocked: 5, refused: null });
   assert.equal(p.groups.find((g) => g.group === 'items').refused, 'drift tables differ');
 });
 
@@ -554,10 +554,10 @@ test('refusals are read per group out of the one answer, and the other groups ke
   const runner = stubRunner((n, args) => (isCount(args) ? result(COUNTS) : result({
     code: 2,
     stdout: [
-      'ai_providers preview {"add":1}',
+      'biomes preview {"add":1}',
       'items refused:drift tables differ',
       'tile_types preview {"add":0,"change":4}',
-      ...BOARD_SEED_GROUPS.filter((g) => !['ai_providers', 'items', 'tile_types', 'quests'].includes(g)).map((g) => `${g} preview {"add":0}`),
+      ...BOARD_SEED_GROUPS.filter((g) => !['biomes', 'items', 'tile_types', 'quests'].includes(g)).map((g) => `${g} preview {"add":0}`),
       'quests refused:bad_file quests.json: invalid JSON',
     ].join('\n'),
     output: 'warn items schema_older {}\nprogress art upload 1/2\n',
@@ -567,8 +567,8 @@ test('refusals are read per group out of the one answer, and the other groups ke
   assert.equal(by.items.refused, 'drift tables differ');
   assert.equal(by.quests.refused, 'bad_file quests.json: invalid JSON');
   assert.equal(by.tile_types.change, 4);
-  assert.equal(by.ai_providers.add, 1);
-  assert.equal(by.ai_providers.refused, null);
+  assert.equal(by.biomes.add, 1);
+  assert.equal(by.biomes.refused, null);
   assert.equal(runner.calls.filter((c) => c.args.includes('preview')).length, 1);
 });
 

@@ -11,8 +11,6 @@
   "tables": {
     "tile_types": [
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Ashfields",
         "color": "#4a4038",
         "name": "ash_waste",
@@ -30,8 +28,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Blightworks",
         "color": "#5e6b3a",
         "name": "blight_floor",
@@ -49,8 +45,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Ossuary",
         "color": "#c9c2ad",
         "name": "bone_floor",
@@ -67,8 +61,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Infernal Gate",
         "color": "#8c3a1e",
         "name": "brimstone",
@@ -85,8 +77,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#3a2a22",
         "name": "burnt_wall",
@@ -99,8 +89,6 @@
         "wall_height": 32
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Cavern",
         "color": "#5a5148",
         "name": "cave_floor",
@@ -118,8 +106,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Umbral Warren",
         "color": "#3a352e",
         "name": "cave_wall",
@@ -136,8 +122,6 @@
         "wall_height": 48
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Shattered Vault",
         "color": "#6b2f6b",
         "name": "chaos_floor",
@@ -154,8 +138,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#3d3530",
         "name": "charred_floor",
@@ -168,8 +150,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Abyssal Rift",
         "color": "#14121a",
         "name": "chasm",
@@ -186,8 +166,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Sunken Cistern",
         "color": "#3f5a63",
         "name": "cistern_shallows",
@@ -205,8 +183,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Sunken Ruins",
         "color": "#6e6a63",
         "name": "cobblestone",
@@ -224,8 +200,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Catacombs",
         "color": "#55504a",
         "name": "crypt_floor",
@@ -243,8 +217,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Crystal Hollows",
         "color": "#6fa8c9",
         "name": "crystal_floor",
@@ -262,8 +234,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Arid Dunes",
         "color": "#301604ff",
         "name": "dirt",
@@ -282,8 +252,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Dreaming Dark",
         "color": "#4a3f6b",
         "name": "dream_floor",
@@ -300,8 +268,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Meadow",
         "color": "#8B4513",
         "name": "earth",
@@ -321,8 +287,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Ashfields",
         "color": "#7a3b22",
         "name": "ember_rock",
@@ -340,8 +304,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Sunken Foundry",
         "color": "#6a5a48",
         "name": "foundry_floor",
@@ -359,8 +321,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Fungal Deep",
         "color": "#6b7f3a",
         "name": "fungal_floor",
@@ -378,8 +338,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Meadow",
         "color": "#00FF00",
         "name": "grass",
@@ -398,8 +356,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Meadow",
         "color": "#035c03ff",
         "name": "highgrass",
@@ -417,8 +373,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Highlands",
         "color": "#7d8471",
         "name": "highland_rock",
@@ -436,8 +390,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Hive Warrens",
         "color": "#8a6a2f",
         "name": "hive_floor",
@@ -454,8 +406,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Frozen Waste",
         "color": "#bae6fd",
         "name": "ice",
@@ -472,8 +422,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Verdant Jungle",
         "color": "#1f6b2e",
         "name": "jungle_floor",
@@ -491,8 +439,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Deep Forest",
         "color": "#023b02ff",
         "name": "leafs",
@@ -510,8 +456,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#6b4f2a",
         "name": "map_doorway",
@@ -524,8 +468,6 @@
         "wall_height": 24
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#2b2b2b",
         "name": "map_wall",
@@ -538,8 +480,6 @@
         "wall_height": 48
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "The Maw",
         "color": "#3d1f22",
         "name": "maw_floor",
@@ -556,8 +496,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#5d6b4a",
         "name": "mossy_wall",
@@ -570,8 +508,6 @@
         "wall_height": 32
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Pestilent Deep",
         "color": "#6b6b33",
         "name": "plague_floor",
@@ -588,8 +524,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Frostvault",
         "color": "#a8c6d6",
         "name": "rime_floor",
@@ -607,8 +541,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#6e6257",
         "name": "road_ash",
@@ -621,8 +553,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#b08d5e",
         "name": "road_dirt",
@@ -635,8 +565,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#e0c27a",
         "name": "road_sand",
@@ -649,8 +577,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#8fa3b3",
         "name": "road_snow",
@@ -663,8 +589,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#9a958b",
         "name": "road_stone",
@@ -677,8 +601,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Arid Dunes",
         "color": "#808080",
         "name": "rocks",
@@ -696,8 +618,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Deepvault",
         "color": "#57524a",
         "name": "rubble",
@@ -715,8 +635,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#8a8378",
         "name": "rubble_floor",
@@ -729,8 +647,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Sunken Ruins",
         "color": "#8a8577",
         "name": "ruin_stone",
@@ -748,8 +664,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#7d776c",
         "name": "ruined_wall",
@@ -762,8 +676,6 @@
         "wall_height": 32
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Fallen Sanctum",
         "color": "#b8a97a",
         "name": "sanctum_floor",
@@ -780,8 +692,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Arid Dunes",
         "color": "#FFFF00",
         "name": "sand",
@@ -799,8 +709,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Frozen Waste",
         "color": "#FFFFFF",
         "name": "snow",
@@ -817,8 +725,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Storm Coast",
         "color": "#6b7280",
         "name": "storm_shingle",
@@ -836,8 +742,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Mire",
         "color": "#4d7c0f",
         "name": "swamp",
@@ -856,8 +760,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Grave of Titans",
         "color": "#7a7266",
         "name": "titan_floor",
@@ -874,8 +776,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Umbral Warren",
         "color": "#2e2a35",
         "name": "umbral_floor",
@@ -893,8 +793,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Deepvault",
         "color": "#4f5560",
         "name": "vault_floor",
@@ -912,8 +810,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#c9a24b",
         "name": "village_gate",
@@ -926,8 +822,6 @@
         "wall_height": 24
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Abyssal Rift",
         "color": "#1c1a24",
         "name": "void_floor",
@@ -944,8 +838,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "Mire",
         "color": "#3b82f6",
         "name": "water",
@@ -963,8 +855,6 @@
         "wall_height": 0
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#b59a6a",
         "name": "weathered_wall",
@@ -977,8 +867,6 @@
         "wall_height": 24
       },
       {
-        "ai_provider_id": "a285bc81-a3a3-a431-5855-3aeeb6a00e0c",
-        "ai_provider_mode": "provider",
         "art_biome": "",
         "color": "#6b4a2a",
         "name": "wooden_wall",

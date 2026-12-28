@@ -127,28 +127,25 @@ test('service trouble is classified as retryable, with where to look', () => {
   assert.equal(classify('The picture is only 3.0% transparent; the background was not removed').action, 'reseed');
 });
 
-test('the art queue draws forge jobs, writes the catalog and the history, and ignores provider pins', { skip }, async () => {
+test('the art queue draws forge jobs, writes the catalog and the history', { skip }, async () => {
   const { forge, images } = setup();
   await withAdvisoryLock(pool, ART_JOBS_LOCK_KEY, async () => {
     await pool.query('DELETE FROM art_jobs');
     const skill = { key: require('../seeds/data/skills.js').SKILLS[0].id };
     try {
-      const [job] = await queue.enqueue(pool, [{ kind: 'skill', key: skill.key }], { backend: 'forge', providerId: 1 });
-      assert.equal(job.provider_id, null);
-      const out = await dispatch(pool, { provider: null, forgeImages: images });
+      const [job] = await queue.enqueue(pool, [{ kind: 'skill', key: skill.key }]);
+      const out = await dispatch(pool, { images });
       assert.equal(out.done, 1, JSON.stringify(out.results));
-      const { rows: [art] } = await pool.query("SELECT image, provider_id FROM catalog_art WHERE subject_kind = 'skill' AND subject_key = $1", [skill.key]);
+      const { rows: [art] } = await pool.query("SELECT image FROM catalog_art WHERE subject_kind = 'skill' AND subject_key = $1", [skill.key]);
       assert.equal(art.image, out.results[0].imageKey);
-      assert.equal(art.provider_id, null);
       const { rows: [h] } = await pool.query('SELECT * FROM art_generations WHERE art_job_id = $1', [job.id]);
       const sent = forge.sent.find((x) => x.tool === 'generate_image').args;
       assert.equal(h.composed_prompt, sent.prompt);
       assert.equal(h.params.concept, sent.concept);
 
       await pool.query("UPDATE art_generations SET outcome = 'failed' WHERE id = $1", [h.id]);
-      const row = { ...job, backend: 'forge' };
-      assert.equal(await requestChangedSinceFailure(pool, row, { concept: sent.concept }), false);
-      assert.equal(await requestChangedSinceFailure(pool, row, { concept: 'another-style' }), true);
+      assert.equal(await requestChangedSinceFailure(pool, job, { concept: sent.concept }), false);
+      assert.equal(await requestChangedSinceFailure(pool, job, { concept: 'another-style' }), true);
     } finally {
       await pool.query('DELETE FROM art_jobs');
       await pool.query("DELETE FROM catalog_art WHERE subject_kind = 'skill' AND subject_key = $1", [skill.key]);

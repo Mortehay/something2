@@ -12,12 +12,10 @@ const { decodeRGBA, CLEAR } = require('./pngAlpha.js');
 //
 // MEASURED BEFORE BUILDING (SOMET-561), alpha bbox against canvas:
 //
-//   remote provider   mean fill  W 30.4%  H 54.4%    0/11 already tight
-//   local sprite-gen  mean fill  W 89.3%  H 90.4%
+//   untrimmed         mean fill  W 30.4%  H 54.4%    0/11 already tight
 //   tiles (control)   mean fill  W  100%  H  100%   50/50 already tight
 //
-// The local path already calls crop_to_content(); the remote one stores the
-// raw 1024x1024 square. archmage_staff spans 11.8% of its width. That is the
+// archmage_staff spans 11.8% of its width. That is the
 // whole defect -- not the prompt, not the model.
 //
 // WHAT IT DELIBERATELY DOES NOT DO: resample. The subject keeps its own

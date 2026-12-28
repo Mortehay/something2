@@ -27,7 +27,6 @@ vi.mock('react', async (importOriginal) => {
   };
 });
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [new URLSearchParams()] }));
-vi.mock('../useAiProviders.js', () => ({ useAiProviders: () => ({ providers: [], activeProvider: null }) }));
 vi.mock('../useArtConsole.js', () => ({
   useArtQueue: () => ({
     stats: { queued: 0, running: 0, failed: 0 },

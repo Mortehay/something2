@@ -109,17 +109,17 @@ async function cloneDatabase(source, copy) {
 // idle, past the 90 s every peer waits, so beside them each of their guarded sections
 // burned 90 s and whole files hit their timeout. Locks are per database, so here it
 // blocks nobody. backfill_visited_worlds runs a migration's statement over all of
-// world_players, so a peer deleting its character mid-statement is a foreign key error.
+// world_players, so a peer deleting its character mid-statement is a foreign key error;
+// passive_respec_migration_db does the same over every character.
 // village_reposition_db counts a village's whole stock, which createVillage builds from
-// every item type, peers' fixture rows included. audio_catalog_db asserts one active
-// provider per modality, and many peers commit one without its lock.
+// every item type, peers' fixture rows included.
 // describe_subjects_db cleans up with "every art_prompt_descriptions row newer than when I
 // started", which beside a peer deletes that peer's rows, and counts the same range to
 // prove a dry run wrote nothing (SOMET-744).
 // seed_map_db applies every shipped spec twice. Beside 11 busy peers on a loaded host one
 // spec, p5-descent, passed its 420 s budget.
 // forge_jobs_db changes the forge_concept setting, which settings_routes also rewrites.
-const ISOLATED_TEST_FILE = /^(seed_(sync|export)_.+|seed_map_db|board_seed_scope_db|map_spec_export_db|backfill_visited_worlds|village_reposition_db|audio_catalog_db|describe_subjects_db|forge_jobs_db|forge_sprites_db)\.test\.js$/;
+const ISOLATED_TEST_FILE = /^(seed_(sync|export)_.+|seed_map_db|board_seed_scope_db|map_spec_export_db|backfill_visited_worlds|passive_respec_migration_db|village_reposition_db|describe_subjects_db|forge_jobs_db|forge_sprites_db)\.test\.js$/;
 
 function splitSuite(files) {
   return {

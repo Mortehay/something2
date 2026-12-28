@@ -305,7 +305,7 @@ dbTest('entities: refs travel as uuid/key and composite keys show the parents\' 
   assert.strictEqual(ent.behavior_id, await uuidOf(pool, 'creature_behaviors', 'name', 'sx_rt_beh'));
   assert.strictEqual(ent.element, 'ice');
   assert.strictEqual(ent.point_kind, 'portal');
-  for (const c of ['image', 'sprite', 'render_mode', 'display_width', 'display_height', 'prompt', 'ai_provider_mode', 'id']) {
+  for (const c of ['image', 'sprite', 'render_mode', 'display_width', 'display_height', 'prompt', 'ai_provider_mode', 'ai_provider_id', 'id']) {
     assert.ok(!(c in ent), `entity_types.${c} not exported`);
   }
   const lo = doc.tables.class_loadouts.find((r) => r.entity_type_id === ent.sync_uuid);

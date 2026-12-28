@@ -10,7 +10,7 @@
 //
 // authHeaders() is NOT optional: every /api/art-* route is adminGuard'd, and a
 // 401 here would sign the admin out mid-batch. Same trap documented in
-// useAiProviders.js.
+// useGameSettings.js.
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -269,8 +269,8 @@ function descriptionMutation(run, successMessage) {
   };
 }
 
-// `text` given writes it verbatim (a human edit); omitted asks the active text provider
-// for one, which takes 10-100s on CPU -- the caller must show that it is
+// `text` given writes it verbatim (a human edit); omitted asks the text model
+// for one, which takes 10-100s -- the caller must show that it is
 // working or the button reads as broken.
 export const useWriteDescription = descriptionMutation(async (subject, body) => {
   const { res, json } = await post(
@@ -341,29 +341,6 @@ export function useStartArtBatch() {
     onSuccess: () => {
       toast.success('Batch started');
       qc.invalidateQueries({ queryKey: QUEUE_KEY });
-    },
-    // A refusal with blocked groups is explained by the panel under the
-    // buttons; the toast only points at it rather than repeating the paragraph.
-    onError: (err) => toast.error(err.blocked?.length
-      ? 'Not started: some queued jobs would render below 1024px -- see below'
-      : err.message),
-  });
-}
-
-// Drop ONLY the given (kind, provider_id) groups of queued jobs -- the "unselect"
-// a PROVIDER_TOO_SMALL refusal offers. Claimed, done and failed rows are kept.
-export function useClearArtGroups() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (groups) => {
-      const { res, json } = await post('/api/art-jobs/clear', { groups });
-      if (!res.ok) throw new Error(json.error || 'Failed to remove the blocked jobs');
-      return json;
-    },
-    onSuccess: ({ cleared }) => {
-      toast.success(`Removed ${cleared} blocked job(s) from the queue`);
-      qc.invalidateQueries({ queryKey: QUEUE_KEY });
-      qc.invalidateQueries({ queryKey: SUBJECTS_KEY });
     },
     onError: (err) => toast.error(err.message),
   });

@@ -196,14 +196,14 @@ clean:
 	docker compose --project-directory . --env-file .env -f $(COMPOSE_FILE) down --rmi all --remove-orphans
 
 # Destructive: also deletes the named volumes (postgres_data, redis_data,
-# minio_data, sprite-models) -- the local Postgres DB (maps/entities/users/
+# minio_data) -- the local Postgres DB (maps/entities/users/
 # inventory) and every MinIO-stored sprite/tile. `clean` above deliberately
 # does NOT do this (F-042/SOMET-222): a developer running `make clean`
 # expecting the same kind of tidy-up as `down`/`restart`/`rebuild` (none of
 # which touch volumes) should not silently lose all local game state. Use
 # this only when you actually want to wipe local data and start over.
 nuke:
-	@echo "This deletes ALL local data: Postgres DB, MinIO sprites/tiles, sprite-gen model cache."
+	@echo "This deletes ALL local data: Postgres DB, MinIO sprites/tiles."
 	@read -p "Type 'yes' to confirm: " confirm && [ "$$confirm" = "yes" ] || (echo "Aborted."; exit 1)
 	docker compose --project-directory . --env-file .env -f $(COMPOSE_FILE) down -v --rmi all --remove-orphans
 
@@ -456,12 +456,12 @@ entities-restyle-prompts:
 
 # --- Art prompt descriptions ---------------------------------------------
 #
-# SOMET-552. Ask the local LLM to write a real subject description for every
+# SOMET-552. Ask forge-assets to write a real subject description for every
 # subject that still needs one, instead of the template
 # `a <name>, a fantasy <category>` -- which produced "a darts, a fantasy
 # weapon" and drew a DARTBOARD.
 #
-# CPU work, hours long, and RESUMABLE: a subject that already has a
+# Slow, and RESUMABLE: a subject that already has a
 # description is skipped, so it is safe to interrupt and re-run. Start with
 # LIMIT=20 DRY=1 and read what it writes before spending the whole catalogue.
 #
@@ -534,8 +534,6 @@ reseed-map:
 # --- Complete seed (runs all seed targets in dependency order) --------------
 #
 # Seeding order:
-#   0. AI provider templates (seeds/sync/ai_provider_templates.json; rows edited
-#      on this PC are kept, new/changed presets come from git)
 #   1. seed-catalogs      (tiles, biomes, decorations, creatures, loot, classes)
 #   2. seed-passive-tree  (passive skill tree)
 #   3. seed-quests        (storyline quests)
@@ -551,8 +549,6 @@ reseed-map:
 #   ONLY=<subjects>       limit art-seed and audio-seed to specific subjects
 #
 seed-all:
-	@echo "==> [0/6] Seeding AI provider templates (GPU box presets)..."
-	@$(MAKE) --no-print-directory seed-sync-seed GROUP=ai_provider_templates RESOLVE=local
 	@echo "==> [1/6] Seeding catalogs (tiles, biomes, creatures, decorations, classes)..."
 	@$(MAKE) --no-print-directory seed-catalogs
 	@echo "==> [2/6] Seeding passive skill tree..."

@@ -66,9 +66,8 @@ const COMPOSE = path.join(ORANGEPI, 'docker-compose.yml');
 test('production composition excludes the development-only services', () => {
   const text = read(COMPOSE);
   // Redis has no reference anywhere in backend/src -- it belonged to the
-  // frozen Go engine. sprite-gen is a multi-GB CPU Stable Diffusion image
-  // that no small board will run.
-  for (const service of ['redis:', 'game-engine:', 'sprite-gen:']) {
+  // frozen Go engine.
+  for (const service of ['redis:', 'game-engine:']) {
     assert.ok(
       !text.includes(`\n  ${service}`),
       `${service} must not be in the production composition`

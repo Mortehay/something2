@@ -68,7 +68,7 @@ function lockedTest(name, body) {
 const SUBJ = (n) => ({ kind: 'skill', key: `bk_${n}` });
 
 async function enqueueOne(pool, n) {
-  const rows = await q.enqueue(pool, [SUBJ(n)], { backend: 'local', providerId: null });
+  const rows = await q.enqueue(pool, [SUBJ(n)]);
   assert.equal(rows.length, 1, 'setup: the subject should have been queued');
   return rows[0];
 }

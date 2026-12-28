@@ -9,7 +9,7 @@ import { pollEvery } from './forgeAssetsModel.js';
 const BASE = `${API_URL}/api/admin/forge`;
 const KEY = ['forge-assets'];
 
-async function call(path, method = 'GET', payload) {
+export async function call(path, method = 'GET', payload) {
   const res = await apiFetch(`${BASE}${path}`, {
     method, headers: authHeaders(), ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
@@ -51,17 +51,19 @@ export const useSaveSoundStyle = () => useForgeMutation(
 export const useTestPicture = () => useForgeMutation((payload) => call('/jobs/test', 'POST', payload));
 export const useCancelJob = () => useForgeMutation((id) => call(`/jobs/${id}/cancel`, 'POST', {}));
 
-// The picture route needs the login header, which an <img> can't send.
-export function useJobPicture(id) {
+export const useJobPicture = (id) => useForgePicture(id ? `/jobs/${id}/preview` : null);
+
+// These routes need the login header, which an <img> can't send.
+export function useForgePicture(path) {
   const [state, setState] = useState({ url: null, failed: false });
   useEffect(() => {
-    if (!id) return undefined;
+    if (!path) return undefined;
     let url = null;
     let gone = false;
     setState({ url: null, failed: false });
     (async () => {
       try {
-        const res = await apiFetch(`${BASE}/jobs/${id}/preview`, { headers: authHeaders() });
+        const res = await apiFetch(`${BASE}${path}`, { headers: authHeaders() });
         if (!res.ok) throw new Error('no picture');
         const blob = await res.blob();
         if (gone) return;
@@ -72,6 +74,6 @@ export function useJobPicture(id) {
       }
     })();
     return () => { gone = true; if (url) URL.revokeObjectURL(url); };
-  }, [id]);
+  }, [path]);
   return state;
 }

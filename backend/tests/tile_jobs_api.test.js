@@ -85,25 +85,9 @@ test('POST /api/tile-types/:id/image clears sprite so the atlas path cannot keep
   assert.match(upd.sql, /sprite\s*=\s*NULL/i, 'approving a static image must clear a previously-approved sprite atlas');
 });
 
-test('POST /api/tile-types/:id/sprite sets sprite jsonb and flips render_mode to animated', async () => {
-  const pool = mockPool([
-    [/UPDATE sprite_sets/i, () => ({ rows: [{ job_id: 'job1' }] })],
-    [/UPDATE tile_types SET sprite/i, (p) => ({ rows: [{ id: Number(p[1]), sprite: JSON.parse(p[0]), render_mode: 'animated' }] })],
-  ]);
-  __setPool(pool);
-  const res = await request(app).post('/api/tile-types/5/sprite').set(...AUTH)
-    .send({ atlas_key: 'sprites/tiles/water/atlas.png', manifest_key: 'sprites/tiles/water/atlas.json', frames: 4, job_id: 'job1' });
-  assert.equal(res.status, 200);
-  const upd = pool.calls.find((c) => /UPDATE tile_types SET sprite/i.test(c.sql));
-  const stored = JSON.parse(upd.params[0]);
-  assert.deepEqual(stored, { atlas_key: 'sprites/tiles/water/atlas.png', manifest_key: 'sprites/tiles/water/atlas.json', frames: 4 });
-  assert.match(upd.sql, /render_mode = 'animated'/);
-  assert.equal(res.body.render_mode, 'animated');
-});
-
 test('tile mutating routes reject a missing token', async () => {
   __setPool(mockPool([]));
-  for (const path of ['/api/tile-jobs', '/api/tile-types/5/image', '/api/tile-types/5/sprite']) {
+  for (const path of ['/api/tile-jobs', '/api/tile-types/5/image']) {
     const res = await request(app).post(path).send({});
     assert.equal(res.status, 401, `${path} must require auth`);
   }

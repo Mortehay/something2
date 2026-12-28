@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { unsafeUrlReason, assertSafeUrl, redactUrl, safeFetch } = require('../src/services/safeFetch');
-const { fetchModels } = require('../src/services/providerDiscovery');
 
 // --- What is and is not allowed -----------------------------------------
 
@@ -100,20 +99,6 @@ test('a non-redirect response is returned untouched', async () => {
 });
 
 // --- The guard is actually wired into the call paths ---------------------
-
-test('discovery refuses a file:// base_url at call time, not just at save time', async () => {
-  // The column can be edited straight in psql, so the save-time check in
-  // aiProviders.js cannot be the only one.
-  let called = false;
-  const fetchImpl = async () => { called = true; return ok200(); };
-  const out = await fetchModels(
-    { base_url: 'file:///etc/passwd', models_path: '', models_pointer: '' },
-    { fetchImpl },
-  );
-  assert.strictEqual(out.ok, false);
-  assert.strictEqual(called, false, 'the transport must never be reached for a refused scheme');
-  assert.match(out.error, /not allowed|refusing/);
-});
 
 // --- Size caps, exercised against a REAL body stream ---------------------
 // These matter because res.json()/res.arrayBuffer() buffer the whole body

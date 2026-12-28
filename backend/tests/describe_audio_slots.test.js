@@ -24,12 +24,12 @@ test('kinds, slot and limit filter', () => {
 
 test('summary counts duplicates ACROSS subjects', () => {
   const sum = summarize([
-    { kind: 'creature', key: 'Wolf', ok: true, via: 'box', text: 'a beast' },
-    { kind: 'creature', key: 'Bat', ok: true, via: 'fallback', text: 'A Beast' },
+    { kind: 'creature', key: 'Wolf', ok: true, text: 'a beast' },
+    { kind: 'creature', key: 'Bat', ok: true, text: 'A Beast' },
     { kind: 'creature', key: 'Rat', ok: false },
   ]);
   assert.deepEqual(sum.creature, {
-    written: 2, failed: 1, changedDuringRun: 0, box: 1, fallback: 1, duplicates: 1,
+    written: 2, failed: 1, changedDuringRun: 0, duplicates: 1,
   });
 });
 
@@ -38,18 +38,18 @@ test('summary counts duplicates ACROSS subjects', () => {
 // is a duplicate -- the collapse the canary is looking for.
 test('the same subject writing one text on two slots is NOT a duplicate', () => {
   const sum = summarize([
-    { kind: 'creature', key: 'Bat', ok: true, via: 'box', text: 'a small brown cave bat' },
-    { kind: 'creature', key: 'Bat', ok: true, via: 'box', text: 'A small brown cave bat' },
+    { kind: 'creature', key: 'Bat', ok: true, text: 'a small brown cave bat' },
+    { kind: 'creature', key: 'Bat', ok: true, text: 'A small brown cave bat' },
   ]);
   assert.equal(sum.creature.duplicates, 0);
 });
 
 test('a text shared by a second subject still counts once per extra subject', () => {
   const sum = summarize([
-    { kind: 'creature', key: 'Bat', ok: true, via: 'box', text: 'a beast' },
-    { kind: 'creature', key: 'Bat', ok: true, via: 'box', text: 'a beast' },
-    { kind: 'creature', key: 'Wolf', ok: true, via: 'box', text: 'a beast' },
-    { kind: 'creature', key: 'Wolf', ok: true, via: 'box', text: 'a beast' },
+    { kind: 'creature', key: 'Bat', ok: true, text: 'a beast' },
+    { kind: 'creature', key: 'Bat', ok: true, text: 'a beast' },
+    { kind: 'creature', key: 'Wolf', ok: true, text: 'a beast' },
+    { kind: 'creature', key: 'Wolf', ok: true, text: 'a beast' },
   ]);
   assert.equal(sum.creature.duplicates, 2, "both of Wolf's writes repeat Bat's text; Bat's second does not");
 });
@@ -57,8 +57,8 @@ test('a text shared by a second subject still counts once per extra subject', ()
 // Final review I1: a slot changed since the snapshot is a skip, not a failure.
 test('a conflict is counted as changed during run, not as a failure', () => {
   const sum = summarize([
-    { kind: 'world', key: 'Vale', ok: false, conflict: true, via: 'box' },
-    { kind: 'world', key: 'Dunes', ok: true, via: 'box', text: 'x' },
+    { kind: 'world', key: 'Vale', ok: false, conflict: true },
+    { kind: 'world', key: 'Dunes', ok: true, text: 'x' },
   ]);
   assert.deepEqual([sum.world.changedDuringRun, sum.world.failed, sum.world.written], [1, 0, 1]);
 });

@@ -50,18 +50,6 @@ describe('GroupRow with a running job', () => {
   });
 });
 
-describe('GroupRow GPU box note (SOMET-641)', () => {
-  const maps = { ...quests, id: 'maps', label: 'Maps', note: 'GPU box not updated: vale: service_error: boom' };
-  it('renders the note under the Maps row', () => {
-    const html = row(maps, null);
-    expect(html).toContain('role="note"');
-    expect(html).toContain('GPU box not updated: vale: service_error: boom');
-  });
-  it('renders no note element when the group has none', () => {
-    expect(row(quests, null)).not.toContain('role="note"');
-  });
-});
-
 describe('GroupRow bad_file Fix button', () => {
   const bad = { ...quests, status: 'bad_file', error: 'quests.json: header row_counts.quests 1 but 2 rows', file: 'quests.json', inGit: null };
   const rowWith = (g, job, extra) => renderToStaticMarkup(h('table', null, h('tbody', null, h(GroupRow, {

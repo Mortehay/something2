@@ -83,7 +83,7 @@ test('every creature seed row is fully formed', () => {
     assert.match(c.color, /^#[0-9a-fA-F]{6}$/, `${c.name} colour is not a valid hex string`);
     assert.ok(Number.isInteger(c.hp) && c.hp > 0, `${c.name} needs a positive integer hp`);
     assert.equal(c.max_hp, c.hp, `${c.name} max_hp must equal hp`);
-    assert.ok(c.prompt && c.prompt.trim().length > 0, `${c.name} needs a sprite-gen prompt`);
+    assert.ok(c.prompt && c.prompt.trim().length > 0, `${c.name} needs an art prompt`);
     assert.equal(typeof c.defense, 'number', `${c.name} defense must be a number`);
     // Resistance values outside [0,1] are a silent balance bug: the mitigation
     // maths treats them as a fraction of damage removed, so 1.5 heals the

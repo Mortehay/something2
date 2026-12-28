@@ -45,13 +45,13 @@ function lockedTest(name, body) {
 const JOB = (key, extra = {}) => ({
   id: null, subject_kind: 'skill', subject_key: key, seed: 424242, ...extra,
 });
-const PROVIDER = { id: 5, model: 'sdxl+pixel-art-xl' };
+const MODEL = 'forge-assets';
 const REQ = { prompt: 'only a wand and nothing else, flat solid neutral grey background',
   width: 1024, height: 1024, steps: 24, cfg_scale: 7 };
 
 lockedTest('a FAILED attempt is recorded, with its prompt and its reason', async (t, pool) => {
   await history.record(pool, {
-    job: JOB('h_fail'), provider: PROVIDER, req: REQ,
+    job: JOB('h_fail'), model: MODEL, req: REQ,
     outcome: 'failed', error: 'provider answered 422: cutout removed 97.9%',
   });
 
@@ -69,7 +69,7 @@ lockedTest('every ATTEMPT is a row, so three failures are distinguishable', asyn
   for (const err of ['first reason', 'second reason', 'third reason']) {
     // eslint-disable-next-line no-await-in-loop
     await history.record(pool, {
-      job: JOB('h_three'), provider: PROVIDER, req: REQ, outcome: 'failed', error: err,
+      job: JOB('h_three'), model: MODEL, req: REQ, outcome: 'failed', error: err,
     });
   }
   const rows = await history.list(pool, 'skill', 'h_three');
@@ -81,7 +81,7 @@ lockedTest('every ATTEMPT is a row, so three failures are distinguishable', asyn
 
 lockedTest('a successful attempt records the image it produced', async (t, pool) => {
   await history.record(pool, {
-    job: JOB('h_ok'), provider: PROVIDER, req: REQ, outcome: 'done', imageKey: 'sprites/x/y.png',
+    job: JOB('h_ok'), model: MODEL, req: REQ, outcome: 'done', imageKey: 'sprites/x/y.png',
   });
   const [row] = await history.list(pool, 'skill', 'h_ok');
   assert.equal(row.outcome, 'done');
@@ -97,7 +97,7 @@ lockedTest('a broken history write never throws at its caller', async (t) => {
   const exploding = { query: async () => { throw new Error('table is gone'); } };
   await assert.doesNotReject(
     () => history.record(exploding, {
-      job: JOB('h_boom'), provider: PROVIDER, req: REQ, outcome: 'done',
+      job: JOB('h_boom'), model: MODEL, req: REQ, outcome: 'done',
     }),
     'recording history must never fail the generation it is describing',
   );
@@ -147,7 +147,7 @@ lockedTest('a failure before the request was composed still records the intent',
     // No sent payload exists for a subject that never reached the provider.
     // Recording nothing would lose the fact that it was attempted at all.
     await history.record(pool, {
-      job: JOB('h_early'), provider: PROVIDER, req: undefined,
+      job: JOB('h_early'), model: MODEL, req: undefined,
       outcome: 'failed', error: 'subject is no longer in the catalogue',
     });
     const [row] = await history.list(pool, 'skill', 'h_early');

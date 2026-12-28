@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const { Pool } = require('pg');
-const { withSeedSyncLock, cleanupSx, makeTempSyncDir } = require('./helpers/seedSyncTest.js');
+const { withSeedSyncLock, cleanupSx, makeTempSyncDir, withSecretGroup } = require('./helpers/seedSyncTest.js');
 
 const DB_URL = process.env.TEST_DATABASE_URL
   || process.env.DATABASE_URL
@@ -94,7 +94,7 @@ dbTest('tile_types round trip: float, jsonb key order, stable hash', async (t, p
   assert.strictEqual(h.hash, rowHash(row));
 });
 
-dbTest('ai_providers export never contains auth_token', async (t, pool) => {
+dbTest('ai_providers export never contains auth_token', withSecretGroup(async (t, pool) => {
   await pool.query(
     "INSERT INTO ai_providers (name, base_url, request_template, auth_token) VALUES ('sx_p', 'http://x', '{}', 'sx-secret')");
   await exportGroup(pool, 'ai_providers');
@@ -102,7 +102,7 @@ dbTest('ai_providers export never contains auth_token', async (t, pool) => {
   assert.ok(text.includes('sx_p'));
   assert.ok(!text.includes('sx-secret'));
   assert.ok(!text.includes('auth_token'));
-});
+}));
 
 dbTest('readExport throws bad_file on invalid JSON or missing header', async (t) => {
   fs.writeFileSync(fileFor('quests'), '{ nope');

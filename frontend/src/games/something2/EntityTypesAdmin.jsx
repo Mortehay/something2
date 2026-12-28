@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { useEntityTypes, useCreateEntityType, useUpdateEntityType, useDeleteEntityType, useTileTypes } from './useMaps.js';
 import {
-  useGenerateSprite, useSpriteJob, useApproveSprite, useSpriteCapability,
   useGenerateEntityJob, useEntityJob, useApproveEntityImage, useSpriteManifest,
 } from './useSprites.js';
 import BulkRegenerateButton from './BulkRegenerateButton.jsx';
@@ -12,16 +11,14 @@ import { useBiomes } from './useBiomes.js';
 import { useCreatureBehaviors } from './useCreatureBehaviors.js';
 import { useWorldPointKinds, useSetPointKindDefault } from './useWorldPointKinds.js';
 import { pointKindHidesWorldFields, pointKindPayload, defaultButtonState } from './pointKindForm.js';
-import { HiOutlineTrash, HiOutlinePencil, HiOutlinePlus, HiOutlineXMark, HiOutlineChevronDown, HiOutlineChevronUp } from "react-icons/hi2";
+import { HiOutlineTrash, HiOutlinePencil, HiOutlinePlus, HiOutlineXMark } from "react-icons/hi2";
 import toast from 'react-hot-toast';
 import { validateEntityType } from './catalogValidation.js';
 import { BOSS_TIERS, BOSS_TIER_LABELS, ENTITY_ELEMENTS, LOOT_RARITIES, LOOT_TIERS, MAX_LOOT_ROLLS, BOSS_FORM_DEFAULTS, bossFieldsFromEntity, bossFieldsPayload, bossFieldError, bossBadgeLabel } from './bossFields.js';
 import { syncApprovedAsset } from './entityAssetSync.js';
 import { orphanedSpawnTiles } from './catalogReferences.js';
-import { withOptionalBiome, withOptionalProvider } from './generationJobPayload.js';
+import { withOptionalBiome } from './generationJobPayload.js';
 import ForgeStyleNote from './ForgeStyleNote.jsx';
-import { ProviderChoice, ProviderAnimationNote, useWillUseLocal } from './ProviderChoice.jsx';
-import { ProviderPinField, pinToSelectValue, selectValueToPin } from './ProviderPinField.jsx';
 import { HiOutlineMagnifyingGlass } from "react-icons/hi2";
 import {
   buildBiomeIndex, biomesWithEntities, filterByBiomeTab, filterBySearch, paginate,
@@ -32,7 +29,7 @@ import SubjectSounds from './SubjectSounds.jsx';
 import { useAuraEffectsAdmin } from './useAuraEffects.js';
 import { toggleAura, aurasForPayload } from './entityAuras.js';
 import EntityAuraPicker from './EntityAuraPicker.jsx';
-import { PROP_FX_OPTIONS } from './spriteSelection.js';
+import { PROP_FX_OPTIONS } from './propFx.js';
 
 const PAGE_SIZE = 6;
 
@@ -514,306 +511,28 @@ const SecondaryButton = styled.button`
   &:hover { background: var(--s2-overlay); }
 `;
 
-/* Capability banner */
-const CapabilityBanner = styled.div`
-  margin-bottom: 1.5rem;
-  padding: 0.9rem 1.2rem;
-  border-radius: 8px;
-  font-size: 1.2rem;
-  border: 1px solid;
-  /* gpu = green, cpu = amber, down = red */
-  color: ${p => p.$variant === 'gpu' ? 'var(--s2-variant-gpu)' : p.$variant === 'down' ? 'var(--s2-danger-soft)' : 'var(--s2-warning-soft)'};
-  border-color: ${p => p.$variant === 'gpu' ? 'color-mix(in srgb, var(--s2-variant-gpu) 33%, transparent)' : p.$variant === 'down' ? 'color-mix(in srgb, var(--s2-danger-soft) 33%, transparent)' : 'color-mix(in srgb, var(--s2-warning-soft) 33%, transparent)'};
-  background: ${p => p.$variant === 'gpu' ? 'color-mix(in srgb, var(--s2-variant-gpu) 7%, transparent)' : p.$variant === 'down' ? 'color-mix(in srgb, var(--s2-danger-soft) 7%, transparent)' : 'color-mix(in srgb, var(--s2-warning-soft) 7%, transparent)'};
-`;
-
-const SpriteHint = styled.div`
-  font-size: 1.05rem;
-  color: var(--s2-warning-soft);
-`;
-
-/* Sprite Panel Styles */
-const SpriteSection = styled.div`
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--s2-hairline);
-`;
-
-const SpriteToggle = styled.button`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  background: none;
-  border: none;
-  color: var(--s2-tab-entity);
-  font-weight: bold;
-  font-size: 1.1rem;
-  text-transform: uppercase;
-  cursor: pointer;
-  padding: 0;
-
-  &:hover { color: var(--s2-warning-bright); }
-`;
-
-const SpriteBody = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  margin-top: 1rem;
-`;
-
-const SpriteRow = styled.div`
-  display: flex;
-  gap: 1rem;
-`;
-
-const SpriteProgress = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 1.1rem;
-  color: var(--s2-text-secondary);
-  background: var(--s2-overlay-subtle);
-  border: 1px solid var(--s2-selected-tint);
-  border-radius: 6px;
-  padding: 0.6rem 1rem;
-`;
-
-const SpriteError = styled.div`
-  font-size: 1.1rem;
-  color: var(--s2-danger);
-`;
-
-const SpritePreview = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  align-items: flex-start;
-  background: var(--s2-overlay-subtle);
-  border: 1px solid var(--s2-selected-tint);
-  border-radius: 8px;
-  padding: 1rem;
-`;
-
-const AtlasImage = styled.img`
-  max-width: 100%;
-  max-height: 200px;
-  image-rendering: pixelated;
-  border: 1px solid var(--s2-selected-tint-strong);
-  border-radius: 4px;
-  background: var(--s2-bg);
-`;
-
-const KeyLabel = styled.span`
-  font-size: 1rem;
-  color: var(--s2-text-muted);
-  word-break: break-all;
-`;
-
-function SpritePanel({ entity, capability, capabilityDown }) {
-  const [expanded, setExpanded] = useState(false);
-  const [backend, setBackend] = useState('auto');
-  // SOMET-331/346: which service draws this directional sprite set. Seeded
-  // from the entity's SAVED pin so this one-job selector and the stored
-  // "Generation service" agree on open -- see the note in TileTypesAdmin.
-  const [provider, setProvider] = useState(
-    () => pinToSelectValue(entity.ai_provider_mode, entity.ai_provider_id),
-  );
-  // The local service being offline must not block a job bound for a remote
-  // provider. See willUseLocal.
-  const runsLocally = useWillUseLocal(provider);
-  const blockedByLocal = capabilityDown && runsLocally;
-  const [frames, setFrames] = useState(4);
-  const [seed, setSeed] = useState(0);
-  const [basePrompt, setBasePrompt] = useState('');
-  const [jobId, setJobId] = useState(null);
-  const [atlasErrored, setAtlasErrored] = useState(false);
-
-  const generateSprite = useGenerateSprite();
-  const { data: job } = useSpriteJob(jobId);
-  const approveSprite = useApproveSprite();
-
-  const handleGenerate = () => {
-    if (!basePrompt.trim()) {
-      toast.error('Base prompt is required');
-      return;
-    }
-    setAtlasErrored(false);
-    // 'auto' -> omit backend so the server picks it from the detected hardware tier.
-    const body = {
-      entity_type: entity.name,
-      base_prompt: basePrompt,
-      frames: parseInt(frames, 10) || 1,
-      seed: parseInt(seed, 10) || 0
-    };
-    if (backend !== 'auto') body.backend = backend;
-    // Same contract as the other two panels: an unset selector sends NO
-    // provider key, so this request stays byte-identical to today's.
-    generateSprite.mutate(withOptionalProvider(body, provider),
-      { onSuccess: (data) => setJobId(data.job_id) });
-  };
-
-  const handleApprove = () => {
-    if (!job?.result) return;
-    approveSprite.mutate({
-      entityTypeId: entity.id,
-      job_id: jobId,
-      atlas_key: job.result.atlas_key,
-      manifest_key: job.result.manifest_key
-    });
-  };
-
-  const status = job?.status;
-  const progressDone = job?.progress?.done ?? 0;
-  const progressTotal = job?.progress?.total ?? 0;
-  // Through the backend asset proxy — MinIO itself isn't reachable from the
-  // browser in every deployment, which is why this preview used to fall back
-  // to a bare key label.
-  const atlasUrl = assetUrlVersioned(job?.result?.atlas_key, jobId);
-
-  return (
-    <SpriteSection>
-      <SpriteToggle type="button" onClick={() => setExpanded(prev => !prev)}>
-        <span>Sprites</span>
-        {expanded ? <HiOutlineChevronUp /> : <HiOutlineChevronDown />}
-      </SpriteToggle>
-
-      {expanded && (
-        <SpriteBody>
-          <FormGroup>
-            <label>Backend</label>
-            <select value={backend} onChange={e => setBackend(e.target.value)}>
-              <option value="auto">
-                auto — match hardware{capability?.recommended_backend ? ` (${capability.recommended_backend})` : ''}
-              </option>
-              <option value="stub">stub (instant placeholder)</option>
-              <option value="sd15">SD 1.5 + ControlNet</option>
-              <option value="sd-turbo">SD-Turbo (fast)</option>
-              <option value="sdxl">SDXL + ControlNet</option>
-            </select>
-          </FormGroup>
-
-          {backend === 'auto' && capability?.tier === 'cpu' && (
-            <SpriteHint>CPU tier: real generation runs, but a set can take several minutes to hours.</SpriteHint>
-          )}
-
-          <SpriteRow>
-            <FormGroup style={{ flex: 1 }}>
-              <label>Frames</label>
-              <input
-                type="number"
-                min="1"
-                max="16"
-                value={frames}
-                onChange={e => setFrames(e.target.value)}
-              />
-            </FormGroup>
-            <FormGroup style={{ flex: 1 }}>
-              <label>Seed</label>
-              <input
-                type="number"
-                value={seed}
-                onChange={e => setSeed(e.target.value)}
-              />
-            </FormGroup>
-          </SpriteRow>
-
-          <FormGroup>
-            <label>Base Prompt</label>
-            <textarea
-              rows={2}
-              value={basePrompt}
-              onChange={e => setBasePrompt(e.target.value)}
-              placeholder={`a ${entity.name}, fantasy creature, game sprite`}
-            />
-          </FormGroup>
-
-          <ProviderChoice value={provider} onChange={setProvider} />
-          <ProviderAnimationNote provider={provider} />
-
-          <MainButton
-            type="button"
-            onClick={handleGenerate}
-            disabled={generateSprite.isPending || blockedByLocal}
-          >
-            {blockedByLocal ? 'Sprite service offline' : generateSprite.isPending ? 'Starting...' : 'Generate'}
-          </MainButton>
-
-          {jobId && (
-            <SpriteProgress>
-              <span>Status: {status || 'starting...'}</span>
-              {progressTotal > 0 && <span>{progressDone}/{progressTotal} frames</span>}
-            </SpriteProgress>
-          )}
-
-          {status === 'error' && (
-            <SpriteError>Error: {job?.error || 'sprite generation failed'}</SpriteError>
-          )}
-
-          {status === 'done' && (
-            <SpritePreview>
-              {atlasUrl && !atlasErrored ? (
-                <AtlasImage
-                  src={atlasUrl}
-                  alt={`${entity.name} sprite atlas`}
-                  onError={() => setAtlasErrored(true)}
-                />
-              ) : (
-                <KeyLabel>Atlas: {job?.result?.atlas_key || 'unavailable'}</KeyLabel>
-              )}
-              <MainButton type="button" onClick={handleApprove} disabled={approveSprite.isPending}>
-                {approveSprite.isPending ? 'Approving...' : 'Approve'}
-              </MainButton>
-            </SpritePreview>
-          )}
-        </SpriteBody>
-      )}
-    </SpriteSection>
-  );
-}
-
-// One-image / looped-animation generation for an entity type, from its prompt.
-// This is the tile pipeline (kind:'object' -> flat frame keys "0","1",…) rather
-// than the directional walk-set path in SpritePanel above: one image per frame
-// instead of one per direction per frame, so it finishes ~8x sooner on CPU and
-// suits props (trees, rocks) and non-facing creatures.
+// One still picture for an entity type, drawn from its prompt. Moving creatures are made in
+// the Sprites tab.
 function EntityTexturePanel({ entity, prompt }) {
-  const [mode, setMode] = useState(null);     // 'image' | 'animated' while a job runs
   const [jobId, setJobId] = useState(null);
   const [biome, setBiome] = useState('');     // '' = no biome art context
-  // '' = follow the active provider; 'local' = pin to sprite-gen; '<id>' = pin
-  // to that provider. See generationJobPayload.withOptionalProvider. Seeded
-  // from the entity's SAVED pin for the same reason as the sprite panel above.
-  const [provider, setProvider] = useState(
-    () => pinToSelectValue(entity.ai_provider_mode, entity.ai_provider_id),
-  );
-  const { data: capability } = useSpriteCapability();
   const { biomes, isLoadingBiomes } = useBiomes();
   const generate = useGenerateEntityJob();
   const { data: job } = useEntityJob(jobId);
   const approveImage = useApproveEntityImage();
-  const approveSprite = useApproveSprite();
 
-  const start = (which) => {
+  const start = () => {
     const base = (prompt || '').trim() || entity.name;
-    setMode(which);
     setJobId(null);
     generate.mutate(
-      withOptionalProvider(
-        withOptionalBiome(
-          { entity_type: entity.name, base_prompt: base, frames: which === 'animated' ? 4 : 1 },
-          biome,
-        ),
-        which === 'animated' ? provider : '',
-      ),
+      withOptionalBiome({ entity_type: entity.name, base_prompt: base }, biome),
       { onSuccess: (data) => setJobId(data.job_id) }
     );
   };
 
   const status = job?.status;
   const result = job?.result;
-  const previewKey = mode === 'animated' ? result?.atlas_key : result?.image_key;
+  const previewKey = result?.image_key;
   // SOMET-235: asset keys are now job-id-scoped and never reused across
   // regenerations (e.g. sprites/objects/Tree/<job_id>/static.png), so a fresh
   // generation is already a fresh URL. Busting with the job id is now
@@ -825,22 +544,14 @@ function EntityTexturePanel({ entity, prompt }) {
 
   const approve = () => {
     if (!result) return;
-    if (mode === 'animated') {
-      approveSprite.mutate({
-        entityTypeId: entity.id, job_id: jobId, animated: true,
-        atlas_key: result.atlas_key, manifest_key: result.manifest_key, frames: result.frames,
-      });
-    } else {
-      approveImage.mutate({ entityTypeId: entity.id, image_key: result.image_key, job_id: jobId });
-    }
+    approveImage.mutate({ entityTypeId: entity.id, image_key: result.image_key, job_id: jobId });
   };
 
   return (
     <FormGroup>
-      <label>AI Image / Animation</label>
+      <label>AI Image</label>
       <div style={{ fontSize: '1rem', opacity: 0.7, marginBottom: '0.5rem' }}>
-        {capability ? `Backend tier: ${capability.tier} (${capability.recommended_backend})` : 'Sprite service…'}
-        {' · '}render mode: {entity.render_mode || 'rect'}
+        render mode: {entity.render_mode || 'rect'}
       </div>
       <div style={{ marginBottom: '0.75rem' }}>
         <label style={{ display: 'block', fontSize: '1.1rem', color: 'var(--s2-accent)', marginBottom: '0.25rem' }}>
@@ -860,11 +571,8 @@ function EntityTexturePanel({ entity, prompt }) {
         </div>
       </div>
       <ForgeStyleNote />
-      <ProviderChoice value={provider} onChange={setProvider} />
-      <ProviderAnimationNote provider={provider} />
       <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <SecondaryButton type="button" onClick={() => start('image')} disabled={generate.isPending}>Generate image</SecondaryButton>
-        <SecondaryButton type="button" onClick={() => start('animated')} disabled={generate.isPending}>Generate animation</SecondaryButton>
+        <SecondaryButton type="button" onClick={start} disabled={generate.isPending}>Generate image</SecondaryButton>
       </div>
       {savedUrl && status !== 'done' && (
         <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -880,8 +588,8 @@ function EntityTexturePanel({ entity, prompt }) {
           {status === 'done' && result && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginTop: '0.5rem' }}>
               {previewUrl && <img src={previewUrl} alt="preview" style={{ width: 64, height: 64, objectFit: 'contain', imageRendering: 'pixelated', background: 'var(--s2-bg)', borderRadius: 6 }} />}
-              <MainButton type="button" onClick={approve} disabled={approveImage.isPending || approveSprite.isPending}>
-                Approve {mode === 'animated' ? 'animation' : 'image'}
+              <MainButton type="button" onClick={approve} disabled={approveImage.isPending}>
+                Approve image
               </MainButton>
             </div>
           )}
@@ -901,7 +609,6 @@ function EntityTypesAdmin() {
   const { kinds: pointKinds } = useWorldPointKinds();
   const setPointKindDefault = useSetPointKindDefault();
   const { biomes } = useBiomes();
-  const { data: capability, isError: capabilityDown, isLoading: capabilityLoading } = useSpriteCapability();
   const createMutation = useCreateEntityType();
   const updateMutation = useUpdateEntityType();
   const deleteMutation = useDeleteEntityType();
@@ -1030,9 +737,6 @@ function EntityTypesAdmin() {
         auras: editingEntity.auras ?? null,
         point_kind: editingEntity.point_kind ?? null,
         ...bossFieldsFromEntity(editingEntity),
-        // SOMET-342: the stored pin, flattened to the single string a <select>
-        // can hold. Split back into the two columns on submit.
-        provider_pin: pinToSelectValue(editingEntity.ai_provider_mode, editingEntity.ai_provider_id)
       });
     } else {
       setFormData({
@@ -1046,7 +750,6 @@ function EntityTypesAdmin() {
         auras: null,
         point_kind: null,
         ...BOSS_FORM_DEFAULTS,
-        provider_pin: ''
       });
     }
   }, [editingEntity, isModalOpen]);
@@ -1082,21 +785,16 @@ function EntityTypesAdmin() {
       return;
     }
 
-    // SOMET-342: `provider_pin` is a form-only field -- the API takes the two
-    // columns it splits into. Sent on every save, including when it is '',
-    // because that IS how an admin unpins a type.
-    const { provider_pin, ...rest } = formData;
     // null is the API's sentinel for "no explicit size, use the renderer
     // default" (entityTypeFieldError skips null and rejects 0), so an empty
     // input has to travel as null rather than as '' or NaN.
     const optionalPx = (v) => (v === '' || v == null || Number.isNaN(v) ? null : v);
     const body = {
-      ...rest,
-      ...selectValueToPin(provider_pin),
+      ...formData,
       ...pointKindPayload(formData),
       auras: aurasForPayload(formData),
-      display_width: optionalPx(rest.display_width),
-      display_height: optionalPx(rest.display_height),
+      display_width: optionalPx(formData.display_width),
+      display_height: optionalPx(formData.display_height),
       ...bossFieldsPayload(formData),
     };
 
@@ -1149,16 +847,6 @@ function EntityTypesAdmin() {
           </MainButton>
         </HeaderActions>
       </Header>
-
-      <CapabilityBanner $variant={capabilityDown ? 'down' : capability?.tier}>
-        {capabilityLoading
-          ? 'Checking sprite-generation hardware…'
-          : capabilityDown
-            ? 'Sprite service unavailable — generation is disabled.'
-            : capability?.tier === 'gpu'
-              ? `GPU detected (${capability.device}) — full pixel-art sprites available.`
-              : 'CPU only — generation works but is slow and reduced quality. A GPU will auto-accelerate it.'}
-      </CapabilityBanner>
 
       <TabRow>
         <TabButton $active={activeTab === ALL_TAB} onClick={() => handleTabChange(ALL_TAB)}>
@@ -1262,7 +950,6 @@ function EntityTypesAdmin() {
               </TagCloud>
             </SpawnList>
 
-            <SpritePanel entity={entity} capability={capability} capabilityDown={capabilityDown} />
             {/* Game audio slice 3, Task 8: creatures and world points can
                 carry sound (nearby/attack/hurt/death, or nearby for a point).
                 Nothing renders for any other entity type. */}
@@ -1500,13 +1187,6 @@ function EntityTypesAdmin() {
               )}
 
               <FormGroup>
-                <ProviderPinField
-                  value={formData.provider_pin ?? ''}
-                  onChange={(v) => setFormData({ ...formData, provider_pin: v })}
-                />
-              </FormGroup>
-
-              <FormGroup>
                 <label>Image Asset Path/URL</label>
                 <input
                   value={formData.image}
@@ -1528,7 +1208,7 @@ function EntityTypesAdmin() {
               </FormGroup>
 
               {/* Props v2: the procedural idle effect the game gives a static
-                  image (set on approve from the Sprite Generation page). */}
+                  image. */}
               <FormGroup>
                 <label>Idle effect</label>
                 <select
@@ -1556,7 +1236,7 @@ function EntityTypesAdmin() {
               {editingEntity && (
                 /* Keyed by id for the same reason as the tile panel: without
                    it React reuses the instance and the next entity inherits
-                   this one's provider choice, biome and in-flight job id. */
+                   this one's biome and in-flight job id. */
                 <EntityTexturePanel
                   key={editingEntity.id}
                   entity={liveEditingEntity}

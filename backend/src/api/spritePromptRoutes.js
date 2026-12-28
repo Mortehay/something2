@@ -1,21 +1,9 @@
-// Sprite tab: per-row prompt actions for creatures, hero appearances and
-// effects. Regenerate asks the box's text model once (no waiting: a busy model
-// is a 409 the admin can retry), an edit saves a new Sprite-tab version, and
-// Revert puts the sprite lane back on the template. Props are excluded
-// (spec §3). The prompt lane's rules live in services/spritePrompts.js.
+// Per-row prompt actions for effects: Regenerate asks the text model once (busy is a 409 the
+// admin can retry), an edit saves a new version, Revert goes back to the default prompt.
 'use strict';
 const express = require('express');
 const spritePrompts = require('../services/spritePrompts.js');
 const subjectDescriber = require('../services/subjectDescriber.js');
-
-const NOT_A_PROP = 'prompt regeneration is for creatures, heroes and effects';
-
-// The template the sprite lane draws from without a description. Same rule as
-// optionsForEntity (a blank entity prompt falls back to the name).
-function templateOf(kind, subject) {
-  if (kind === 'entity') return String((subject.row && subject.row.prompt) || '').trim() || subject.name;
-  return subject.basePrompt;
-}
 
 // A per-row Regenerate holds an HTTP request open, and proxies (cloudflared)
 // cut at about 100 s: the text-model call gets less than that.
@@ -37,13 +25,6 @@ function spritePromptRoutes(pool, adminGuard, { describer = subjectDescriber, ti
     if (!spritePrompts.PROMPT_KINDS.includes(kind)) {
       res.status(400).json({ error: 'unknown prompt kind' });
       return null;
-    }
-    if (kind === 'entity') {
-      const { rows: [e] } = await pool.query('SELECT is_creature, is_playable FROM entity_types WHERE name = $1', [key]);
-      if (e && e.is_creature !== true && e.is_playable !== true) {
-        res.status(400).json({ error: NOT_A_PROP });
-        return null;
-      }
     }
     const subject = await spritePrompts.describerSubject(pool, kind, key);
     if (!subject) {
@@ -101,16 +82,12 @@ function spritePromptRoutes(pool, adminGuard, { describer = subjectDescriber, ti
     }
   });
 
-  // Back to the template (owner ruling: whatever wrote the active description).
-  // A subject whose sprite prompt is already the template (a creature never
-  // opted in from the Sprite tab) has nothing to revert: its art-console
-  // description is left alone.
   router.delete('/:kind/:key', async (req, res) => {
     try {
       const subject = await subjectFor(req, res);
       if (!subject) return undefined;
       const { kind, key } = req.params;
-      const template = templateOf(kind, subject);
+      const template = subject.basePrompt;
       const current = (await spritePrompts.spritePromptsFor(pool, kind, new Map([[key, template]]))).get(key);
       let cleared = false;
       if (current.source !== 'template') cleared = (await spritePrompts.revertPrompt(pool, kind, key)).cleared === true;

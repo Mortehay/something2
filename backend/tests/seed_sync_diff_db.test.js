@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { Pool } = require('pg');
-const { withSeedSyncLock, cleanupSx, makeTempSyncDir } = require('./helpers/seedSyncTest.js');
+const { withSeedSyncLock, cleanupSx, makeTempSyncDir, withSecretGroup } = require('./helpers/seedSyncTest.js');
 
 const DB_URL = process.env.TEST_DATABASE_URL
   || process.env.DATABASE_URL
@@ -325,7 +325,7 @@ function spyPool(pool) {
   };
 }
 
-dbTest('ai_providers diff never exposes auth_token', async (t, pool) => {
+dbTest('ai_providers diff never exposes auth_token', withSecretGroup(async (t, pool) => {
   const before = await diffGroup(pool, 'ai_providers');
   await pool.query(
     `INSERT INTO ai_providers (name, base_url, request_template, auth_token, auth_header_name) VALUES
@@ -358,7 +358,7 @@ dbTest('ai_providers diff never exposes auth_token', async (t, pool) => {
     'NULL and empty tokens counted only where an auth header is configured');
   const quests = await diffGroup(pool, 'quests');
   assert.strictEqual(quests.tokensMissing, 0, 'only groups with secret columns count tokens');
-});
+}));
 
 // With no export file, the status depends on whether this PC ever exported
 // the group (an ok export run); the DB may hold real history.
@@ -401,7 +401,7 @@ dbTest('no file: never_exported without an ok export run here, file_missing with
   }
 });
 
-dbTest('status precedence', async (t, pool) => {
+dbTest('status precedence', withSecretGroup(async (t, pool) => {
   // no file: never_exported / file_missing
   const none = await diffGroup(pool, 'quests');
   assert.strictEqual(none.status, await noFileStatus(pool, 'quests'));
@@ -451,7 +451,7 @@ dbTest('status precedence', async (t, pool) => {
   assert.strictEqual((await diffGroup(pool, 'ai_providers')).status, 'git_newer');
   await pool.query("UPDATE ai_providers SET model = 'sx-m' WHERE name = 'sx_p'");
   assert.strictEqual((await diffGroup(pool, 'ai_providers')).status, 'local_edits');
-});
+}));
 
 dbTest('schema_newer: status right after never_exported; export refuses', async (t, pool) => {
   await addQuest(pool, 'sx_a');
@@ -578,7 +578,7 @@ const aurasSpec = {
 const entSpec = {
   table: 'entity_types',
   naturalKey: ['name'],
-  omit: { ...LOCAL_COLS, ai_provider_id: 'test group', point_kind: 'test group', behavior_id: 'test group' },
+  omit: { ...LOCAL_COLS, ai_provider_id: 'retired', point_kind: 'test group', behavior_id: 'test group' },
   secretColumns: [],
   refs: { element: ELEMENT_REF },
   nameRefs: {

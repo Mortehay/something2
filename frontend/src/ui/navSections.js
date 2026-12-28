@@ -1,7 +1,7 @@
 import {
   HiOutlinePuzzlePiece, HiOutlineWrenchScrewdriver, HiOutlineBeaker,
   HiOutlineCube, HiOutlineMap, HiOutlineGlobeAlt, HiOutlineShare, HiOutlineBolt, HiOutlineSparkles,
-  HiOutlineCpuChip, HiOutlineChartBar, HiOutlineGlobeAmericas, HiOutlinePhoto, HiOutlineRectangleGroup,
+  HiOutlineChartBar, HiOutlineGlobeAmericas, HiOutlinePhoto, HiOutlineRectangleGroup,
   HiOutlineSpeakerWave, HiOutlineArrowsRightLeft, HiOutlineServer, HiOutlineEnvelope, HiOutlinePaintBrush,
 } from "react-icons/hi2";
 
@@ -43,34 +43,24 @@ export const NAV_SECTIONS = [
       // Relabelled, not moved: the id is referenced elsewhere and the path is
       // the admin route. See the player entry in the section above.
       { id: 'worldmap', label: 'World Map Editor', path: '/game/world-map', Icon: HiOutlineShare, adminType: 'maps' },
-      // Regions fetched from the remote world-spec generator. Sits beside the
-      // map editors rather than next to AI Providers: an admin comes here to
-      // look at CONTENT -- what a region holds, whether it will seed -- and
-      // the connector it happens to be reached through is configuration they
-      // set once. adminType 'maps' for the same reason.
+      // Regions planned by rules. Beside the map editors: an admin comes here to look at content.
       { id: 'generated-worlds', label: 'Generated Worlds', path: '/game/generated-worlds', Icon: HiOutlineGlobeAmericas, adminType: 'maps' },
       // Progression epic T1 (SOMET-469): the game_settings editor, plus the
       // mount points the affix (T12) and passive-node (T9) admin sections
-      // land in. Content rather than configuration, so it sits above the
-      // AI Providers entry.
+      // land in.
       { id: 'progression', label: 'Progression', path: '/game/admin/progression', Icon: HiOutlineChartBar, adminType: 'entity' },
       // SOMET-571: the passive tree and the class skills with their generated
       // icons drawn in place, view-only. Beside Progression because that page
       // owns the nodes this one draws, and above Art Generation because you
       // look here and go there to fix what you saw.
       { id: 'skill-tree', label: 'Skill Tree', path: '/game/admin/skill-tree', Icon: HiOutlineRectangleGroup, adminType: 'entity' },
-      // SOMET-538: the mass-generation console. Sits directly above AI
-      // Providers because the two are used together -- you point the game at a
-      // machine there, then drive a batch through it here -- and because both
-      // are about how art gets made rather than about one catalogue.
+      // SOMET-538: the mass-generation console.
       { id: 'art', label: 'Art Generation', path: '/game/art', Icon: HiOutlinePhoto },
-      { id: 'sprites', label: 'Sprite Generation', path: '/game/sprites', Icon: HiOutlineSparkles },
+      { id: 'sprites', label: 'Sprites', path: '/game/sprites', Icon: HiOutlineSparkles },
       // The service that makes the art and sound, and the concept (style) this game asks it for.
       { id: 'forge-assets', label: 'Forge Assets', path: '/game/forge-assets', Icon: HiOutlinePaintBrush },
       // SOMET-590 game audio slice 1: the Audio tab -- worlds/biomes today,
-      // more subject kinds in later slices. Directly below Art Generation for
-      // the same reason that one sits where it does: both are about how
-      // content gets made, and both are used alongside AI Providers.
+      // more subject kinds in later slices. Below Art Generation: both are about making content.
       { id: 'audio', label: 'Audio', path: '/game/audio', Icon: HiOutlineSpeakerWave },
       // SOMET-718: the Orange Pi board (status, update, tunnels, metrics). Directly
       // above Seed / Export: Seed from git is one of its actions.
@@ -81,13 +71,8 @@ export const NAV_SECTIONS = [
       { id: 'tunnels', label: 'Tunnels', path: '/game/tunnels', Icon: HiOutlineGlobeAlt },
       // Web (WebP) copies of game art: shrink/undo per image or batch. Admin only.
       { id: 'images', label: 'Images', path: '/game/images', Icon: HiOutlinePhoto },
-      // SOMET-638: export/seed the DB-backed catalogs to/from git files. Directly
-      // above AI Providers: both are one-off operational tabs rather than content.
+      // SOMET-638: export/seed the DB-backed catalogs to/from git files.
       { id: 'seed-export', label: 'Seed / Export', path: '/game/seed-export', Icon: HiOutlineArrowsRightLeft },
-      // SOMET-330: registered remote image-generation services. Sits last
-      // because it is configuration rather than content -- an admin opens it
-      // once to point the game at a machine, not every session.
-      { id: 'settings', label: 'AI Providers', path: '/game/settings', Icon: HiOutlineCpuChip },
     ],
   },
 ];

@@ -80,7 +80,7 @@ test('seeds stay inside the signed 32-bit range backends accept', () => {
 });
 
 lockedTest('enqueue inserts one job per subject and records the derived seed', async (t, pool) => {
-  const rows = await q.enqueue(pool, [S(1), S(2), S(3)], { backend: 'connector', providerId: null });
+  const rows = await q.enqueue(pool, [S(1), S(2), S(3)]);
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.map((r) => r.subject_key).sort(), ['sk_1', 'sk_2', 'sk_3']);
   for (const r of rows) {
@@ -95,11 +95,11 @@ lockedTest('enqueue inserts one job per subject and records the derived seed', a
 // check-then-act race; the partial unique index makes it the database's
 // problem. Asserted through the real index, not by reading the SQL.
 lockedTest('enqueueing a subject that is already live does NOT create a second job', async (t, pool) => {
-  const first = await q.enqueue(pool, [S(1), S(2)], { backend: 'connector' });
+  const first = await q.enqueue(pool, [S(1), S(2)]);
   assert.equal(first.length, 2);
 
   // Overlapping selection, exactly what two admins on overlapping pages send.
-  const second = await q.enqueue(pool, [S(2), S(3)], { backend: 'connector' });
+  const second = await q.enqueue(pool, [S(2), S(3)]);
   assert.deepEqual(second.map((r) => r.subject_key), ['sk_3'],
     'only the genuinely new subject may be created');
 
@@ -108,19 +108,19 @@ lockedTest('enqueueing a subject that is already live does NOT create a second j
 });
 
 lockedTest('a job that is running also blocks a duplicate enqueue', async (t, pool) => {
-  await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1)]);
   await q.claim(pool, 1); // now running, not queued
-  const again = await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  const again = await q.enqueue(pool, [S(1)]);
   assert.deepEqual(again, [], 'a subject already in flight must not be re-queued');
 });
 
 // The counterpart: the index is PARTIAL on purpose. If it covered every state,
 // a failed subject could never be retried -- permanently unfixable art.
 lockedTest('a subject may be enqueued again once its job is done or failed', async (t, pool) => {
-  const [a] = await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  const [a] = await q.enqueue(pool, [S(1)]);
   await q.claim(pool, 1);
   await q.complete(pool, a.id);
-  const retry = await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  const retry = await q.enqueue(pool, [S(1)]);
   assert.equal(retry.length, 1, 'a completed subject must be re-generatable');
 });
 
@@ -128,7 +128,7 @@ lockedTest('a subject may be enqueued again once its job is done or failed', asy
 // pass against a plain SELECT-then-UPDATE, which is the bug this is for.
 lockedTest('two concurrent claimers never take the same job', async (t, pool) => {
   const subjects = Array.from({ length: 40 }, (_, i) => S(i));
-  await q.enqueue(pool, subjects, { backend: 'connector' });
+  await q.enqueue(pool, subjects);
 
   // Six claimers, in parallel, each asking for more than a fair share so they
   // genuinely contend for the same rows.
@@ -146,7 +146,7 @@ lockedTest('two concurrent claimers never take the same job', async (t, pool) =>
 });
 
 lockedTest('claim marks running, stamps claimed_at and counts the attempt', async (t, pool) => {
-  await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1)]);
   const [job] = await q.claim(pool, 1);
   assert.equal(job.state, 'running');
   assert.equal(job.attempts, 1, 'attempts counts at CLAIM time, so a worker that dies still burns one');
@@ -155,7 +155,7 @@ lockedTest('claim marks running, stamps claimed_at and counts the attempt', asyn
 });
 
 lockedTest('fail returns a job to the queue while attempts remain, then gives up', async (t, pool) => {
-  const [a] = await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  const [a] = await q.enqueue(pool, [S(1)]);
   const max = q.MAX_ATTEMPTS();
 
   for (let i = 1; i < max; i++) {
@@ -180,7 +180,7 @@ lockedTest('fail returns a job to the queue while attempts remain, then gives up
 // What makes a batch survive OUR restart: rows left 'running' by a process
 // that died are returned to the queue.
 lockedTest('requeueStale rescues jobs whose worker died holding them', async (t, pool) => {
-  await q.enqueue(pool, [S(1), S(2)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1), S(2)]);
   await q.claim(pool, 2);
 
   // Nothing is stale yet -- the guard against a requeue that steals jobs from
@@ -200,7 +200,7 @@ lockedTest('requeueStale rescues jobs whose worker died holding them', async (t,
 });
 
 lockedTest('stats reports the queue by state', async (t, pool) => {
-  const rows = await q.enqueue(pool, [S(1), S(2), S(3)], { backend: 'connector' });
+  const rows = await q.enqueue(pool, [S(1), S(2), S(3)]);
   await q.claim(pool, 1);
   await q.complete(pool, rows[0].id);
   const s = await q.stats(pool);
@@ -213,7 +213,7 @@ lockedTest('stats reports the queue by state', async (t, pool) => {
 // for a slow subject, a wedged provider, and a row requeueStale is about to
 // reclaim. inFlight() is what separates them.
 lockedTest('inFlight names the subjects being drawn, not merely how many', async (t, pool) => {
-  await q.enqueue(pool, [S(1), S(2), S(3)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1), S(2), S(3)]);
   assert.deepEqual(await q.inFlight(pool), [], 'a queued job is not in flight -- nobody has it');
 
   const claimed = await q.claim(pool, 2);
@@ -240,7 +240,7 @@ lockedTest('inFlight names the subjects being drawn, not merely how many', async
 lockedTest('queued names the waiting subjects, in claim order', async (t, pool) => {
   assert.deepEqual(await q.queued(pool), { rows: [], total: 0, backoff: 0 });
 
-  const made = await q.enqueue(pool, [S(1), S(2), S(3)], { backend: 'connector' });
+  const made = await q.enqueue(pool, [S(1), S(2), S(3)]);
   const listed = await q.queued(pool);
   assert.equal(listed.total, 3);
   // CLAIM ORDER, not insertion-time order or whatever the planner returns:
@@ -265,7 +265,7 @@ lockedTest('queued names the waiting subjects, in claim order', async (t, pool) 
 // proves it.
 lockedTest('queued reports the whole backlog even when the list is capped', async (t, pool) => {
   const many = Array.from({ length: 12 }, (_, i) => S(100 + i));
-  await q.enqueue(pool, many, { backend: 'connector' });
+  await q.enqueue(pool, many);
 
   const capped = await q.queued(pool, 4);
   assert.equal(capped.rows.length, 4, 'the preview is capped');
@@ -278,7 +278,7 @@ lockedTest('queued reports the whole backlog even when the list is capped', asyn
 // it. The separate `backoff` number is what tells an admin that a drain
 // sitting idle over a non-empty queue is waiting rather than stalled.
 lockedTest('queued counts the jobs that are waiting out a backoff', async (t, pool) => {
-  await q.enqueue(pool, [S(1), S(2)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1), S(2)]);
   const [first] = await q.claim(pool, 1);
   await q.fail(pool, first.id, new Error('provider said no'), { delayMs: 60000 });
 
@@ -296,7 +296,7 @@ lockedTest('queued counts the jobs that are waiting out a backoff', async (t, po
 // A resolved job leaves the flight list, or the console would show a subject
 // being drawn forever after the batch ended.
 lockedTest('inFlight empties as jobs resolve, whether they succeed or fail', async (t, pool) => {
-  await q.enqueue(pool, [S(1), S(2)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1), S(2)]);
   const [a, b] = await q.claim(pool, 2);
   assert.equal((await q.inFlight(pool)).length, 2);
 
@@ -315,7 +315,7 @@ lockedTest('inFlight empties as jobs resolve, whether they succeed or fail', asy
 // seconds, and three such windows left seven subjects permanently in `failed`
 // having never once been drawn.
 lockedTest('a refunded failure does not spend an attempt, and stays queued', async (t, pool) => {
-  await q.enqueue(pool, [S(1)], { backend: 'connector' });
+  await q.enqueue(pool, [S(1)]);
   const [job] = await q.claim(pool, 1);
   assert.equal(job.attempts, 1, 'claim() charges the attempt up front');
 
@@ -344,7 +344,7 @@ lockedTest('a refunded failure does not spend an attempt, and stays queued', asy
 // The other half, and the reason a refund cannot simply always apply: a real
 // attempt must still be charged, or a hopeless subject retries forever.
 lockedTest('a normal failure still spends its attempt and still terminates', async (t, pool) => {
-  await q.enqueue(pool, [S(2)], { backend: 'connector' });
+  await q.enqueue(pool, [S(2)]);
   for (let i = 1; i <= q.MAX_ATTEMPTS(); i++) {
     const [job] = await q.claim(pool, 1);
     assert.ok(job, `claimable on attempt ${i}`);
@@ -360,7 +360,7 @@ lockedTest('a normal failure still spends its attempt and still terminates', asy
 // The refund must not push a job below zero, and must not resurrect one that
 // has already reached the cap by legitimate attempts.
 lockedTest('a refund floors at zero rather than going negative', async (t, pool) => {
-  await q.enqueue(pool, [S(3)], { backend: 'connector' });
+  await q.enqueue(pool, [S(3)]);
   const [job] = await q.claim(pool, 1);
   await q.fail(pool, job.id, new Error('provider answered 500'), { refundAttempt: true });
   const twice = await q.fail(pool, job.id, new Error('provider answered 500'), { refundAttempt: true });
@@ -368,32 +368,9 @@ lockedTest('a refund floors at zero rather than going negative', async (t, pool)
   assert.equal(twice.state, 'queued');
 });
 
-// SOMET-594. A running drain leaves blocked (kind, provider) groups queued and
-// draws the rest. claim() must step over them, and nextClaimableAt must not
-// count them as "ready" -- or it reports the queue as drawable and the drain
-// ends while a drawable job is still serving its backoff.
-lockedTest('claim and nextClaimableAt step over excluded groups', async (t, pool) => {
-  const exclude = [{ kind: 'skill', provider_id: null }];
-  await q.enqueue(pool, [S(1), S(2), { kind: 'item', key: 'it_1' }],
-    { backend: 'connector', providerId: null });
-
-  const claimed = await q.claim(pool, 10, { exclude });
-  assert.deepEqual(claimed.map((j) => j.subject_key), ['it_1'], 'only the non-excluded job');
-
-  // The item fails into a backoff; the two excluded skills are ready.
-  await q.fail(pool, claimed[0].id, 'provider answered 500', { delayMs: 60000 });
-  const next = await q.nextClaimableAt(pool, { exclude });
-  assert.ok(next, 'the drain must wait for the backed-off item, not end on ready-but-excluded rows');
-  assert.equal(await q.nextClaimableAt(pool), null, 'unexcluded, the ready skills say "claim now"');
-
-  const { rows } = await pool.query(
-    "SELECT count(*)::int n FROM art_jobs WHERE subject_kind = 'skill' AND state = 'queued' AND attempts = 0");
-  assert.equal(rows[0].n, 2, 'excluded rows are left untouched');
-});
-
 lockedTest('forced prompts gate image claims until the prompt is written', async (t, pool) => {
   const [queued] = await q.enqueue(pool, [S('forced')],
-    { backend: 'connector', forcePrompt: true });
+    { forcePrompt: true });
   assert.equal(queued.needs_prompt, true);
   assert.equal(queued.force_prompt, true);
   assert.deepEqual(await q.claim(pool, 1), [], 'image claim must skip prompt-pending work');

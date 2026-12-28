@@ -11,8 +11,7 @@ Set `FORGE_ASSETS_URL` and `FORGE_ASSETS_TOKEN` in the backend's environment. Th
 Assets** tab shows whether the service answers. Without it the Audio tab still works for
 uploads, volume, binding and the library; only the Generate controls are off.
 
-Writing prompts is separate: it uses the active **text** provider
-([ai-providers.md](ai-providers.md)).
+Prompts are written by the same service.
 
 ## What is asked for
 

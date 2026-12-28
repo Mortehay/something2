@@ -43,26 +43,22 @@ describe('visibleSections', () => {
     expect(items.every((i) => !i.adminType)).toBe(true);
   });
 
-  it('shows an admin the two player screens plus all twenty-three admin screens', () => {
+  it('shows an admin the two player screens plus all twenty-two admin screens', () => {
     const items = allItems(visibleSections(true));
-    expect(items).toHaveLength(25);
+    expect(items).toHaveLength(24);
     expect(items.map((i) => i.path)).toEqual([
       '/game', '/game/map', '/game/tiles', '/game/entities', '/game/items',
       '/game/maps', '/game/biomes', '/game/creature-behaviors', '/game/vfx', '/game/auras', '/game/buffs', '/game/world-map',
-      // Regions from the remote world-spec generator, beside the map editors
-      // because an admin opens it to look at content, not to configure a host.
+      // The world generator, beside the map editors.
       '/game/generated-worlds',
       // Progression epic T1: game_settings editor, plus the mount points the
-      // affix (T12) and passive-node (T9) admin sections land in. It is NOT at
-      // /game/settings -- that path is already AI Providers.
+      // affix (T12) and passive-node (T9) admin sections land in.
       '/game/admin/progression',
       // SOMET-571: the passive tree and class skills with their generated
       // icons drawn in place. Content, beside Progression which owns the
       // nodes it draws.
       '/game/admin/skill-tree',
-      // SOMET-538: the mass-generation console, directly above AI Providers --
-      // you point the game at a machine there, then drive a batch through it
-      // here.
+      // SOMET-538: the mass-generation console.
       '/game/art',
       '/game/sprites',
       // SOMET-590 game audio slice 1: the Audio tab, directly below Art
@@ -76,11 +72,8 @@ describe('visibleSections', () => {
       '/game/tunnels',
       // Web (WebP) copies of game art.
       '/game/images',
-      // SOMET-638: Seed / Export, directly above AI Providers.
+      // SOMET-638: Seed / Export.
       '/game/seed-export',
-      // SOMET-330: AI Providers, last because it is configuration rather than
-      // content -- opened once to point the game at a machine, not per session.
-      '/game/settings',
     ]);
   });
 

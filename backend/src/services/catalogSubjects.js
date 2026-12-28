@@ -1,7 +1,4 @@
 const { SKILLS } = require('../../seeds/data/skills.js');
-const { composeBiomePrompt, splitTilePrompt } = require('./biomePrompt.js');
-const { loadBiomes } = require('./biomes.js');
-const { resolveGenerationTarget } = require('./generationTarget.js');
 
 // Image shrink auto-shrink: a written art column wakes the sweep (debounced; it
 // diffs the catalog itself). Lazy require: imageAutoShrink loads sharp and the
@@ -23,20 +20,6 @@ function artWritten(row) {
 // class skills, and passive-tree labels -- in one place, so adding a fourth is
 // an entry here rather than an edit in four files.
 //
-// SCOPE (widened by SOMET-538): every art kind lives here. Tiles and
-// entities were deliberately left out at first -- their loaders carry biome
-// prompts and per-type provider pins that only the bulk tool used, and moving
-// them to prove a point would have risked ~300 working images for no behaviour
-// change. The console needs one table over everything, so they moved, keeping
-// both of those properties rather than dropping them:
-//
-//   * `composePrompt` is per kind. A tile's prompt is its base plus its biome's
-//     palette/style/exclusions (composeBiomePrompt, reused not reimplemented);
-//     an object's is the isolated-object wrapper.
-//   * `pinnedProvider` reads the type's own ai_provider_mode/ai_provider_id, so
-//     enqueueing a pinned type keeps its provider instead of silently taking
-//     whichever one the batch was started with.
-//
 // GENERATION KIND IS NOT SUBJECT KIND. `generationKind` is 'tile' or 'object'
 // and decides framing, size and which guards apply. Getting it backwards is
 // expensive in both directions: an object rendered as a tile comes back a
@@ -44,11 +27,9 @@ function artWritten(row) {
 // which it correctly is.
 //
 // THE PROMPT RULE, learned the hard way: `basePrompt` is a PLAIN SUBJECT and
-// nothing else. Both generators wrap it -- sprite-gen's build_object_prompt
-// appends the isometric/isolated/pixel-art framing, and the entity script's
-// buildObjectPrompt leads with "only X and nothing else" plus a magenta
-// backdrop that the cutout step keys on. A base carrying its own styling
-// fights that wrapper and produces contradictory output (measured: a fully
+// nothing else. The framing is added by forgePrompt.js and the style by the
+// chosen Forge Assets concept. A base carrying its own styling fights both and
+// produces contradictory output (measured: a fully
 // styled base for "war hammer" returned a heraldic crest).
 
 // item_types.name is a slug -- `crude-blade`, `tempered-greaves`,
@@ -244,7 +225,7 @@ const SUBJECTS = Object.freeze({
         kind: 'skill', key: s.id, name: s.nameEn, basePrompt: skillPrompt(s), row: s,
       }));
     },
-    write: (db, key, image, providerId) => writeCatalogArt(db, 'skill', key, image, providerId),
+    write: (db, key, image) => writeCatalogArt(db, 'skill', key, image),
     artIndex: (db) => catalogArtIndex(db, 'skill'),
   },
 
@@ -283,7 +264,7 @@ const SUBJECTS = Object.freeze({
         row: r,
       }));
     },
-    write: (db, key, image, providerId) => writeCatalogArt(db, 'passive_label', key, image, providerId),
+    write: (db, key, image) => writeCatalogArt(db, 'passive_label', key, image),
     artIndex: (db) => catalogArtIndex(db, 'passive_label'),
   },
   // --- SOMET-538: the two that already had art paths ---------------------
@@ -299,28 +280,18 @@ const SUBJECTS = Object.freeze({
     generationKind: 'tile',
     async list(db) {
       const { rows } = await db.query(
-        `SELECT id, name, prompt, art_biome, image, ai_provider_mode, ai_provider_id
+        `SELECT id, name, prompt, art_biome, image
            FROM tile_types ORDER BY name`,
       );
       return rows.map((row) => ({
         kind: 'tile',
         key: row.name,
         name: row.name,
-        // The PLAIN base. Biome styling is applied by composePrompt, which
-        // needs a database round-trip and so cannot happen during list().
+        // The plain base; the biome's look is added when the job is sent.
         basePrompt: row.prompt || row.name,
         biome: row.art_biome || null,
         row,
       }));
-    },
-    // `phrase` is the written description when one is stored, else the base.
-    // A description replaces only the base's SUBJECT; its framing is kept.
-    async composePrompt(db, subject, phrase = subject.basePrompt) {
-      const [biome] = subject.biome ? await loadBiomes(db, [subject.biome]) : [];
-      const base = phrase === subject.basePrompt
-        ? phrase
-        : `${phrase}${splitTilePrompt(subject.basePrompt).framing}`;
-      return composeBiomePrompt(base, biome || null);
     },
     async write(db, key, image) {
       const { rows } = await db.query(
@@ -343,7 +314,7 @@ const SUBJECTS = Object.freeze({
     generationKind: 'object',
     async list(db) {
       const { rows } = await db.query(
-        `SELECT id, name, prompt, render_mode, image, ai_provider_mode, ai_provider_id,
+        `SELECT id, name, prompt, render_mode, image,
                 is_creature, is_playable, point_kind
            FROM entity_types ORDER BY name`,
       );
@@ -380,16 +351,15 @@ const SUBJECTS = Object.freeze({
 // Upsert, not insert: regenerating a subject replaces its art. The object
 // store keeps every version under its own job key, so nothing is lost by the
 // pointer moving.
-async function writeCatalogArt(db, kind, key, image, providerId = null) {
+async function writeCatalogArt(db, kind, key, image) {
   const { rows } = await db.query(
-    `INSERT INTO catalog_art (subject_kind, subject_key, image, provider_id)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO catalog_art (subject_kind, subject_key, image)
+     VALUES ($1, $2, $3)
      ON CONFLICT (subject_kind, subject_key)
      DO UPDATE SET image = EXCLUDED.image,
-                   provider_id = EXCLUDED.provider_id,
                    updated_at = now()
      RETURNING subject_key`,
-    [kind, key, image, providerId],
+    [kind, key, image],
   );
   return artWritten(rows[0] || null);
 }
@@ -406,69 +376,16 @@ function indexArt(rows) {
   return new Map(rows.map((r) => [r.name, { image: r.image, updatedAt: r.updated_at }]));
 }
 
-// Turn a console selection into rows the queue can take, resolving each
-// subject's PROVIDER PIN (SOMET-538).
-//
-// tile_types and entity_types carry ai_provider_mode/ai_provider_id. A type
-// pinned to a particular provider was pinned for a reason -- a terrain LoRA for
-// ground, say -- and sending it to whatever provider the batch was started with
-// would silently retarget it. The result would look like the model had changed
-// rather than like the pin having been ignored, which is a hard thing to
-// diagnose from the finished art.
-//
-// A key that is no longer in the catalogue is reported back rather than
-// dropped: "I selected 100 and 97 were queued" needs an explanation.
-//
-// SOMET-535: each subject also carries its BACKEND. A Local run makes every
-// subject a local job with no provider; in a connector run, a type pinned to
-// 'local' becomes a local job too, rather than a connector job with no
-// provider that the dispatcher would then hand to the batch's remote.
-async function subjectsForEnqueue(db, kind, keys, {
-  active = null, fallbackProviderId = null, backend = 'connector',
-} = {}) {
+// Turn a console selection into subjects the queue can take. A key that is no longer in
+// the catalogue is reported back: "I selected 100 and 97 were queued" needs an explanation.
+async function subjectsForEnqueue(db, kind, keys) {
   const reg = registryFor(kind);
   if (!reg) throw new Error(`unknown subject kind: ${kind}`);
-  const byKey = new Map((await reg.list(db)).map((s) => [s.key, s]));
-
-  const subjects = [];
-  const unknown = [];
-  for (const key of keys) {
-    const s = byKey.get(key);
-    if (!s) { unknown.push(key); continue; }
-    if (backend !== 'connector') {
-      subjects.push({ kind, key, providerId: null, backend, pinned: false });
-      continue;
-    }
-    const row = s.row || {};
-    const providerId = pinnedProviderId(s, active, fallbackProviderId);
-    const pinnedLocal = providerId === null && row.ai_provider_mode === 'local';
-    subjects.push({
-      kind, key, providerId,
-      backend: pinnedLocal ? 'local' : 'connector',
-      // The type's own provider pin decided this, not the console's pick --
-      // which is what a refusal has to tell the admin to change (SOMET-594).
-      pinned: row.ai_provider_mode === 'provider' && Number.isInteger(row.ai_provider_id),
-    });
-  }
-  return { subjects, unknown };
-}
-
-// null means "generate this one locally" -- a type pinned to 'local' asked for
-// the local service by name and is left alone, exactly as the bulk tool's
-// resolveProviderId does. Only a type that made NO choice takes the fallback.
-function pinnedProviderId(subject, active, fallbackProviderId) {
-  const row = subject.row || {};
-  if (row.ai_provider_mode === undefined && row.ai_provider_id === undefined) {
-    return fallbackProviderId;                 // this kind has no pin column
-  }
-  const target = resolveGenerationTarget({
-    request: {},
-    type: { ai_provider_mode: row.ai_provider_mode, ai_provider_id: row.ai_provider_id },
-    active,
-  });
-  if (target.source === 'remote') return target.providerId;
-  if (row.ai_provider_mode === 'local') return null;
-  return fallbackProviderId;
+  const known = new Set((await reg.list(db)).map((s) => s.key));
+  return {
+    subjects: keys.filter((k) => known.has(k)).map((key) => ({ kind, key })),
+    unknown: keys.filter((k) => !known.has(k)),
+  };
 }
 
 // Does this kind take a WRITTEN DESCRIPTION (SOMET-551/553)?
@@ -539,6 +456,6 @@ async function latestJobByKey(db, kind) {
 module.exports = {
   CHARACTER_IDENTITIES, APPEARANCE_DIRECTIONS, appearancePrompt,
   SUBJECTS, subjectKinds, registryFor, listWithArtState, takesDescription,
-  subjectsForEnqueue, pinnedProviderId,
+  subjectsForEnqueue,
   deslug, article, labelSubject, itemPrompt, skillPrompt, writeCatalogArt,
 };

@@ -37,7 +37,6 @@ produces work that has to be redone.
 cd backend && npm test 2>&1 | tail -30
 cd ../frontend && npm test 2>&1 | tail -30
 cd ../frontend && npm run lint 2>&1 | tail -30
-docker exec something2-sprite-gen-1 pytest -q 2>&1 | tail -20
 ```
 
 Record every failure by name in `docs/audits/2026-07-24/baseline.md`. Then snapshot
@@ -55,9 +54,9 @@ path for hand-built dev content.
 
 ## Phase 1 — static audit
 
-Invoke `audit-static` once per surface, committing after each. Six surfaces:
+Invoke `audit-static` once per surface, committing after each. Five surfaces:
 `backend-api`, `backend-authority`, `frontend-admin`, `frontend-game`,
-`sprite-gen`, `infra`.
+`infra`.
 
 Validate before leaving the phase:
 

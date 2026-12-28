@@ -31,7 +31,7 @@
 // STABLE KEYS. A seeded asset must not claim to be the output of a job id that
 // only existed on somebody else's machine, so every kind uploads under
 // `<prefix>/<safe>/seeded/static.png`. The prefix per kind matches what
-// remoteImageProvider.storageKey and sprite-gen write, because that is where
+// imageStorage.storageKey writes, because that is where
 // GET /api/assets/* looks.
 
 const fs = require('fs');
@@ -49,7 +49,7 @@ function safeName(name) {
 
 // Object-key prefix per kind. `objects/` is what storageKey writes for
 // generationKind 'object' subjects; entities are the exception (no prefix),
-// matching the creature path sprite-gen's storage.py has always used.
+// matching how creature images have always been stored.
 const KEY_PREFIX = {
   tile: 'tiles/', entity: '', character_appearance: 'objects/',
   skill: 'objects/', passive_label: 'objects/', item: 'objects/',
@@ -148,8 +148,8 @@ const SEED_POLICY = Object.freeze({
         key: r.name, name: r.name, image: r.image, prompt: r.prompt, is_creature: r.is_creature,
       }));
     },
-    // The store already holds keyed silhouettes for most entities (sprite-gen
-    // and the CORE path cut the backdrop out before upload), so a fresh
+    // The store already holds keyed silhouettes for most entities (the
+    // backdrop is cut out before upload), so a fresh
     // export can tell from the bytes whether an image needs the host-side
     // cutout pass. Marking it here is what lets `make art-seed` accept a
     // fresh export without a destructive re-cut of already-feathered edges.

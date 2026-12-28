@@ -4,6 +4,7 @@ import { provenanceText, generatePromptFields } from '../audioPromptDraft.js';
 
 describe('provenanceText', () => {
   it('names model and route, or a person', () => {
+    expect(provenanceText({ model: 'qwen', via: 'forge' })).toBe('written by qwen (Forge Assets)');
     expect(provenanceText({ model: 'qwen', via: 'box' })).toBe('written by qwen (GPU box)');
     expect(provenanceText({ model: 'qwen2.5-coder:7b', via: 'fallback' })).toBe('written by qwen2.5-coder:7b (CPU fallback)');
     expect(provenanceText({ model: 'llama3:8b', via: 'provider' })).toBe('written by llama3:8b (text provider)');

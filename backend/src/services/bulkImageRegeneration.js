@@ -73,10 +73,7 @@ async function loadSubjects(pool, { kind = 'both', includeRect = false, only = n
 //
 // An ENTITY image composites over terrain, so it has to carry transparency.
 // Every seeded entity image in this catalog does: Tree is 464x464 RGBA and
-// 41% fully transparent. What a remote provider returns does NOT -- txt2img
-// hands back an opaque 512x512 RGB frame, because Stable Diffusion has no
-// alpha channel. The local sprite-gen service cuts the background out itself
-// (sprite-gen/app/postproc.py); nothing on the remote path does.
+// 41% fully transparent. A generator can still hand back an opaque frame.
 //
 // Unattended, that turns 194 cutouts into 194 opaque squares, and the first
 // person to notice is a player looking at a forest of grey blocks. So an

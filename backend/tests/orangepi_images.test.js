@@ -158,7 +158,7 @@ test('.dockerignore keeps local worktrees and tooling scratch out of the build c
     assert.ok(lines.includes(entry), `.dockerignore must exclude ${entry}`);
   }
   // Never exclude something an image COPYs from the repo root.
-  for (const needed of ['frontend', 'backend', 'compose/orangepi/caddy', 'compose/orangepi/deploy-hook', 'sprite-gen', 'engine']) {
+  for (const needed of ['frontend', 'backend', 'compose/orangepi/caddy', 'compose/orangepi/deploy-hook', 'engine']) {
     assert.ok(!lines.includes(needed), `.dockerignore must not exclude ${needed}`);
   }
 });

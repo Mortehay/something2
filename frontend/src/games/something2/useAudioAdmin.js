@@ -1,7 +1,7 @@
 // Data for the Audio admin tab (SOMET-590, game audio slice 1).
 //
 // Every /api/audio/admin/* route is adminGuard'd -- same trap documented in
-// useArtConsole.js and useAiProviders.js -- so authHeaders() is NOT optional
+// useArtConsole.js -- so authHeaders() is NOT optional
 // on any call here, reads included.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';

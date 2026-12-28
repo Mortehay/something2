@@ -1,18 +1,15 @@
 // Sprite tab: generated effect strips for every vfx_effects / aura_effects row and visual buff (effectCatalog.js).
-// Every route sits behind adminGuard. The queue and the box loop live in services/effectSpriteJobs.js
+// Every route sits behind adminGuard. The queue and the drawing live in services/effectSpriteJobs.js
 // and services/effectDispatcher.js; this file is the HTTP face.
 'use strict';
 const express = require('express');
 const jobs = require('../services/effectSpriteJobs.js');
-const { effectEstimate, approveColumns, effectTargetError, effectMaxFrames } = require('../services/effectSprites.js');
+const { approveColumns } = require('../services/effectSprites.js');
 const { loadEffectCatalog, subjectPrompt } = require('../services/effectCatalog.js');
 const { EFFECT_KINDS, kindOf, alwaysLoops } = require('../services/effectKinds.js');
 const { listBuffVisuals } = require('../services/buffVisuals.js');
 const { listStatusVisuals, STATUS_COLOR } = require('../services/statusVisuals.js');
 const spritePrompts = require('../services/spritePrompts.js');
-const defaultBoxCancels = require('../services/spriteBoxCancels.js');
-
-const KINDS = ['projectile', 'burst', 'aura', 'beam'];
 
 function spriteOf(row) {
   if (!row || !row.sprite_image) return null;
@@ -25,7 +22,7 @@ function spriteOf(row) {
 const INT4_MAX = 2147483647;
 
 // How a finished candidate will play once approved: the same approveColumns approve writes, read
-// from the job's box atlas (frames / fps_hint / loop), so preview == approved == game. null when
+// from the job's atlas (frames / fps_hint / loop), so preview == approved == game. null when
 // the job has no image yet or its atlas cannot be approved.
 function candidatePlay(job) {
   if (!job.image_key) return null;
@@ -38,8 +35,7 @@ function candidatePlay(job) {
   }
 }
 
-// deps: { box, loadProvider, boxCancels } -- only to cancel a box job a re-queue detached.
-function effectSpriteRoutes(pool, adminGuard, dispatcher, { box = null, loadProvider = null, boxCancels = defaultBoxCancels } = {}) {
+function effectSpriteRoutes(pool, adminGuard, dispatcher) {
   const router = express.Router();
   router.use(adminGuard);
   router.use(express.json());
@@ -98,7 +94,6 @@ function effectSpriteRoutes(pool, adminGuard, dispatcher, { box = null, loadProv
           placement: s.placement ?? null, // buffs: 'ground' | 'body'; vfx/aura have none
           color: row ? row.color : null,
           default_prompt: subjectPrompt(s),
-          default_frames: s.frames, default_loop: s.loop, max_frames: effectMaxFrames(s),
           retired: s.retired,
           prompt: p.prompt, prompt_source: p.source, prompt_origin: p.origin ?? null,
           prompt_kind: s.subject_kind, prompt_key: s.name,
@@ -107,29 +102,17 @@ function effectSpriteRoutes(pool, adminGuard, dispatcher, { box = null, loadProv
           job: j ? {
             id: j.id, status: j.status, prompt: j.prompt, image_key: j.image_key, frames: j.frames,
             loop: j.loop, needs_prompt: j.needs_prompt === true, updated_at: j.updated_at,
-            error: j.error, predicted_seconds: j.predicted_seconds, sheet_seconds: j.sheet_seconds,
+            error: j.error,
             play: candidatePlay(j),
           } : null,
         };
       });
-      const eta = {};
-      for (const k of KINDS) eta[k] = effectEstimate(k, await jobs.measuredSeconds(pool, k));
-      res.json({ subjects, eta, dispatcher: dispatcher.status() });
+      res.json({ subjects, dispatcher: dispatcher.status() });
     } catch (err) {
       console.error('effects: list failed:', err.message);
       res.status(500).json({ error: 'could not list effects' });
     }
   });
-
-  async function cancelDropped(rows) {
-    const provider = await loadProvider();
-    if (!provider) return;
-    for (const j of rows) {
-      // eslint-disable-next-line no-await-in-loop
-      const r = await boxCancels.request(pool, provider, { boxJobId: j.dropped_box_job_id, subject: j.subject_name, source: 'options-changed' }, { box });
-      if (!r.ok) console.error(`effects: could not cancel box job ${j.dropped_box_job_id}: ${r.error}`);
-    }
-  }
 
   router.post('/jobs', async (req, res) => {
     try {
@@ -152,21 +135,15 @@ function effectSpriteRoutes(pool, adminGuard, dispatcher, { box = null, loadProv
         if (prompt != null && regenerate === true) {
           return res.status(400).json({ error: 'choose either an edited prompt or Regenerate' });
         }
-        const shapeError = effectTargetError(s, { frames: t.frames, loop: t.loop });
-        if (shapeError) return res.status(400).json({ error: shapeError });
         // No prompt: enqueue resolves it (the active description, else the
         // colour-word default). Only an admin-edited prompt is sent explicitly.
         todo.push({
           subject_kind: s.subject_kind, name: s.name, prompt: prompt == null ? null : prompt,
-          frames: t.frames ?? undefined, loop: t.loop ?? undefined, needsPrompt: regenerate === true,
+          needsPrompt: regenerate === true,
         });
       }
       const r = await jobs.enqueue(pool, todo);
-      // A re-queue that changed a queued job detached the box job it kept; stop
-      // that strip on the box. Best effort, never awaited by the answer.
-      const dropped = r.queued.filter((j) => j.dropped_box_job_id);
-      if (dropped.length && box && loadProvider) cancelDropped(dropped).catch((e) => console.error('effects: cancelling detached box jobs failed:', e.message));
-      const queued = r.queued.map((j) => ({ id: j.id, subject_kind: j.subject_kind, name: j.subject_name, predicted_seconds: j.predicted_seconds }));
+      const queued = r.queued.map((j) => ({ id: j.id, subject_kind: j.subject_kind, name: j.subject_name }));
       res.status(202).json({ queued, skipped: r.skipped });
       if (queued.length) Promise.resolve(dispatcher.kick()).catch((e) => console.error('effects: kick failed:', e.message));
     } catch (err) {

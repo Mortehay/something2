@@ -5,17 +5,10 @@
 // partly a guess: an admin's correction (source 'admin') is never overwritten.
 const textProvider = require('./textProvider.js');
 
-// 'other' = a body with no poses yet (never drawn). blob and multileg are
-// labels set from the concept picture; the box's catalog says whether it can draw them.
 const BODY_PLANS = Object.freeze(['humanoid', 'quadruped', 'other', 'blob', 'multileg']);
-// Bodies the box is told about, and whose echo it must return.
-const NON_HUMANOID = Object.freeze(['quadruped', 'blob', 'multileg']);
 // The service answers with at most 1000 tokens, so a chunk must fit in that.
 const TOKENS_PER_CREATURE = 24;
 const CLASSIFY_CHUNK = 40;
-// Both need hands, so the box refuses them on a four-legged body.
-const QUADRUPED_EXCLUDED_ACTIONS = Object.freeze(['cast', 'use']);
-
 const SYSTEM = [
   'You sort game creatures by body shape, for a sprite pipeline.',
   'Decide from what the creature IS. Size words such as towering, hulking, tiny or small say nothing about the shape.',
@@ -75,30 +68,4 @@ async function classify(db, creatures, { complete = textProvider.complete } = {}
   return parseAnswer(r.json, creatures);
 }
 
-// The chosen actions for a body; a four-legged row drops the ones it cannot do.
-function actionsForBody(actions, bodyPlan) {
-  if (bodyPlan !== 'quadruped') return actions;
-  const kept = actions.filter((a) => !QUADRUPED_EXCLUDED_ACTIONS.includes(a));
-  return kept.length ? kept : ['idle'];
-}
-
-// The chosen actions the connector's live catalog has poses for on this body.
-// A NULL body is drawn as humanoid; a catalog entry without body_plans is
-// humanoid-only (an older box, or the HQ lane).
-function catalogActionsForBody(actions, bodyPlan, catalogActions) {
-  const body = bodyPlan || 'humanoid';
-  const plansOf = new Map((catalogActions || []).map((a) => [a.id, Array.isArray(a.body_plans) ? a.body_plans : ['humanoid']]));
-  return actions.filter((a) => (plansOf.get(a) || []).includes(body));
-}
-
-// A sheet with no body echo was drawn as humanoid, so no echo, NULL and
-// 'humanoid' are one body.
-const asBody = (b) => b || 'humanoid';
-function sameBody(a, b) {
-  return asBody(a) === asBody(b);
-}
-
-module.exports = {
-  NON_HUMANOID, catalogActionsForBody, sameBody,
-  BODY_PLANS, CLASSIFY_CHUNK, QUADRUPED_EXCLUDED_ACTIONS, classify, parseAnswer, actionsForBody,
-};
+module.exports = { BODY_PLANS, CLASSIFY_CHUNK, classify, parseAnswer };

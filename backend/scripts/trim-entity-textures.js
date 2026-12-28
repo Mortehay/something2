@@ -25,10 +25,10 @@
 const path = require('path');
 const dotenv = require('dotenv');
 const assetStore = require('../src/services/assetStore.js');
-const { trimForStorage } = require('../src/services/remoteImageProvider.js');
+const { trimForStorage } = require('../src/services/imageStorage.js');
 
 // Keys under these prefixes are ground textures, not props. `sprites/tiles/` is
-// where remoteImageProvider.storageKey puts them.
+// where imageStorage.storageKey puts them.
 const TILE_PREFIX = 'tiles/';
 
 // An atlas is a sheet of frames whose layout a manifest describes; trimming it

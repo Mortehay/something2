@@ -40,13 +40,6 @@ export function pendingCopiesNote(group) {
   return `${n} shrunk image cop${n === 1 ? 'y' : 'ies'} from the Images tab ${n === 1 ? 'is' : 'are'} waiting for this export.`;
 }
 
-// SOMET-641. Lines under the Maps row when the GPU box was not updated (the
-// group's `note`, one line per spec), or [] -- shown like the hint.
-export function groupNoteLines(group) {
-  const n = group && group.note;
-  return typeof n === 'string' && n ? n.split('\n') : [];
-}
-
 // Why Export is disabled (its tooltip), or null. The server refuses export
 // whenever git holds changes, even when the badge says local edits (both can
 // be true at once), and over a newer-schema or unreadable file.
@@ -248,7 +241,7 @@ const TABLE_LABELS = {
   creature_behavior_skills: 'Behavior skills', behavior_drops: 'Behavior drops', chest_loot: 'Chest loot',
   entity_types: 'Entities', creature_drops: 'Drops', class_loadouts: 'Class loadouts', biomes: 'Biomes',
   passive_nodes: 'Nodes', passive_edges: 'Edges', game_settings: 'Settings', tile_types: 'Tile types',
-  quests: 'Quests', ai_providers: 'AI providers', ai_provider_templates: 'AI provider templates',
+  quests: 'Quests',
 };
 export const tableLabel = (table) => TABLE_LABELS[table] || String(table);
 
@@ -339,7 +332,7 @@ export function submitOnce(flag, run) {
 export const DISCARD_CONFIRM = 'Discard the choices made here?';
 export const hasChoices = (states) => Object.keys(states || {}).length > 0;
 
-const PHASE_VERBS = { download: 'Downloading', upload: 'Uploading', box: 'Updating GPU box for' };
+const PHASE_VERBS = { download: 'Downloading', upload: 'Uploading' };
 
 // One line for the group row. `label` is the group's label (falls back to the
 // job's group id).
@@ -348,10 +341,7 @@ export function jobProgressText(job, label) {
   if (job.status === 'cancelled') return 'Cancelled';
   if (job.status === 'failed') return `Failed: ${job.error || 'unknown error'}`;
   if (job.status === 'ok') {
-    if (job.action === 'seed') return 'Seeded';
-    // Maps: the GPU box's informational notes ride on the export result.
-    const n = job.result && typeof job.result.boxNote === 'string' ? job.result.boxNote : '';
-    return n ? `Exported — ${n.split('\n').join('; ')}` : 'Exported';
+    return job.action === 'seed' ? 'Seeded' : 'Exported';
   }
   if (job.cancelRequested) return 'Cancelling…';
   const total = Number(job.total) || 0;

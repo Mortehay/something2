@@ -1,21 +1,7 @@
-// SOMET-644 Task 6. The model behind the Generated Worlds tab's local
-// fallback: when the GPU box cannot be reached, the admin generates a region
-// on this PC with the backend's JS port of the box's rules generator
-// (POST /api/world-gen/local/preview and /save). Pure, so it is testable
-// without a DOM.
-
-export const LOCAL_BANNER =
-  'GPU box unreachable — generate locally (rules only: no LLM biome choice, no preview image)';
-
-// The WorldGenError codes that mean "there is no box to talk to". An auth
-// failure is NOT one: the box answered, the token is wrong, and generating
-// locally would hide a fixable setup problem.
-const BOX_DOWN = new Set(['unreachable', 'not_configured']);
-export const isBoxDown = (err) => Boolean(err && BOX_DOWN.has(err.code));
+// The model behind the Generated Worlds tab. Pure, so it is testable without a DOM.
 
 // Numbers as numbers; anything that does not parse is sent as typed, so the
 // server's 400 names the field instead of a silent default replacing it.
-// `theme` is dropped: there is no LLM locally.
 const asNumber = (v) => {
   if (typeof v === 'number') return v;
   const s = String(v ?? '').trim();
@@ -52,23 +38,4 @@ export function reportVerdict(report) {
 export function saveOutcome(err) {
   if (!err) return null;
   return err.code === 'exists' ? 'confirm_overwrite' : 'failed';
-}
-
-// Whether the local fallback is shown. LATCHED: once shown it stays shown --
-// a focus refetch that clears the list error (the box blipped back) must not
-// unmount a preview the admin is about to save. Only a reload or the explicit
-// "Back to GPU box" action releases it.
-//
-// `dismissed` is what makes Back work. Back releases the latch and refetches,
-// but react-query keeps the OLD list error until that refetch settles, so
-// without it the stale error would reopen (and re-latch) the fallback on the
-// very next render. While dismissed, the list-error trigger is suppressed;
-// the caller clears `dismissed` when the refetch settles, so a refetch that
-// still fails with a box-down error shows the fallback again, and one that
-// succeeds leaves it closed.
-export function showLocalFallback(latched, {
-  regionsError = null, createDown = false, dismissed = false,
-} = {}) {
-  if (latched || createDown) return true;
-  return !dismissed && isBoxDown(regionsError);
 }

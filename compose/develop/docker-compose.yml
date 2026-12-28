@@ -76,12 +76,10 @@ services:
       # The forge-assets MCP service. Blank = the Forge Assets tab says it is not set up.
       - FORGE_ASSETS_URL=${FORGE_ASSETS_URL:-}
       - FORGE_ASSETS_TOKEN=${FORGE_ASSETS_TOKEN:-}
-      - SPRITE_GEN_URL=http://sprite-gen:8100
       # Tunnels tab. Empty = the unix socket (native Linux); on Docker Desktop (Windows/Mac) a
       # socket does not cross the bind mount, so .env sets this to http://host.docker.internal:<port>
       # and runs the helper with TUNNEL_HELPER_PORT=<port>.
       - TUNNEL_HELPER_URL=${TUNNEL_HELPER_URL:-}
-      - SPRITE_GEN_SHARED_SECRET=${SPRITE_GEN_SHARED_SECRET:?SPRITE_GEN_SHARED_SECRET must be set in .env}
       - SEED_PC_LABEL=${SEED_PC_LABEL:-}
       # The in-game admin menu code (Settings -> Admin). Empty = nobody can enter a code. See .env.example.
       - ADMIN_MENU_CODE=${ADMIN_MENU_CODE:-}
@@ -89,12 +87,9 @@ services:
       # one step. compose/orangepi does NOT set this -- there, migrations are
       # their own deploy stage (see backend/src/index.js's shouldMigrateOnBoot).
       - MIGRATE_ON_BOOT=true
-      # A restart (nodemon, any pull touching backend/src) must not end a sprite
-      # batch. Set on this one stack only: it claims rows from the whole
-      # database, so a second instance sharing it must leave this unset.
-      - SPRITE_RESUME_ON_BOOT=true
-      # Same rule for effect sprite jobs (effect_sprite_jobs): a restart
-      # re-polls the box job a running row already paid for.
+      # A restart (nodemon, any pull touching backend/src) picks up effect sprite
+      # jobs that were running. Set on this one stack only: it claims rows from the
+      # whole database, so a second instance sharing it must leave this unset.
       - EFFECT_RESUME_ON_BOOT=true
     # Makes host.docker.internal resolve on Linux, where Docker does not
     # provide it by default. Without it the backend cannot reach any service
@@ -126,34 +121,6 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
     depends_on:
       - db
-      - redis
-
-  sprite-gen:
-    build:
-      context: .
-      dockerfile: sprite-gen/Dockerfile
-    ports:
-      - "18100:8100"
-    environment:
-      - DEVICE=cpu
-      - SPRITE_BACKEND=sd-turbo
-      - SPRITE_STORE_ENABLED=true
-      - N_FRAMES=4
-      - MINIO_ENDPOINT=minio:9000
-      - MINIO_ACCESS_KEY=minioadmin
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}
-      - MINIO_BUCKET=sprites
-      - SPRITE_GEN_SHARED_SECRET=${SPRITE_GEN_SHARED_SECRET:?SPRITE_GEN_SHARED_SECRET must be set in .env}
-      # SOMET-539. DB 1, not 0 -- the game-engine's live state is on DB 0 and
-      # the job store must never share keyspace with it. A GPU-box
-      # deployment runs its own `redis` container and overrides this;
-      # nothing here crosses machines except HTTP.
-      - REDIS_URL=redis://redis:6379/1
-      - SPRITE_GEN_WORKERS=${SPRITE_GEN_WORKERS:-1}
-    volumes:
-      - sprite-models:/root/.cache/huggingface
-    depends_on:
-      - minio
       - redis
 
   # SOMET-368 -- public tunnel so someone outside this machine can play.
@@ -266,4 +233,3 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
-  sprite-models:

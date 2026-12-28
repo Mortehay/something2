@@ -11,14 +11,8 @@ test('audio_prompts migration', { skip }, async (t) => {
   t.after(async () => {
     try {
       await pool.query('DELETE FROM audio_prompts WHERE subject_key = $1', [tag]);
-      await pool.query('DELETE FROM ai_providers WHERE name = $1', [tag]);
     } finally { await pool.end(); }
   });
-
-  const p = await pool.query(
-    "INSERT INTO ai_providers (name, base_url, request_template, modality) VALUES ($1, 'http://x', '{}', 'text') RETURNING modality",
-    [tag]);
-  assert.equal(p.rows[0].modality, 'text');
 
   await pool.query(
     "INSERT INTO audio_prompts (subject_kind, subject_key, slot, text) VALUES ('world', $1, 'music', 'a')", [tag]);

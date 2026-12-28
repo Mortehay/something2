@@ -39,6 +39,8 @@ const EXCLUDED = {
   tunnel_session_events: 'runtime dev data: tunnel drops and errors seen through a tunnel session',
   tunnel_helper_events_seen: 'runtime dev data: tunnel helper event ids the recorder already applied',
   // dead tables
+  ai_providers: 'retired: replaced by forge-assets, kept until it is dropped',
+  ai_provider_templates: 'retired: replaced by forge-assets, kept until it is dropped',
   maps: 'dead: discrete-map system of the paused Go engine (0 rows, no writer)',
   map_entities: 'dead: discrete-map system of the paused Go engine (0 rows, no writer)',
   // player / account data

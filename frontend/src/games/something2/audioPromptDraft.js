@@ -3,7 +3,7 @@
 // cleared on purpose.
 import { draftText } from './artDescriptionDraft.js';
 
-const VIA_LABEL = { fallback: 'CPU fallback', provider: 'text provider' };
+const VIA_LABEL = { forge: 'Forge Assets', fallback: 'CPU fallback', provider: 'text provider' };
 
 export function provenanceText(active) {
   if (!active) return 'no stored prompt';

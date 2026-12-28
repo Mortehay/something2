@@ -18,7 +18,7 @@ import { useSearchParams } from 'react-router-dom';
 import styled from 'styled-components';
 import {
   useArtSubjects, useArtQueue, useEnqueueArt, useStartArtBatch, useStopArtBatch,
-  useRequeueStale, useRequeueFailures, useArtHistory, useClearArtQueue, useClearArtGroups,
+  useRequeueStale, useRequeueFailures, useArtHistory, useClearArtQueue,
   useArtNotes, useAddArtNote, useRemoveArtNote,
   useArtDescription, useWriteDescription, useClearDescription,
 } from './useArtConsole.js';
@@ -32,7 +32,7 @@ import {
   joinInFlight, paramsFromFilters, createUrlEcho,
 } from './artSelection.js';
 import {
-  batchProgress, formatDuration, claimedAgo, partitionInFlight, previewNames, blockedPanel, singleFlight,
+  batchProgress, formatDuration, claimedAgo, partitionInFlight, previewNames,
   QUEUE_PREVIEW, WAITING_PREVIEW, IDLE_QUEUED, RUNNING, FINISHED,
 } from './artProgress.js';
 import AdminLoading from './AdminLoading.jsx';
@@ -77,10 +77,6 @@ const BatchOption = styled.label`
 `;
 const Hint = styled.p`color: var(--s2-text-muted); font-size: 0.85rem; margin: 0.25rem 0;`;
 const Err = styled.p`color: var(--s2-danger); font-size: 0.85rem; margin: 0.25rem 0;`;
-const Blocked = styled.section`
-  border: 1px solid var(--s2-danger); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0;
-  ul { margin: 0.25rem 0 0.5rem 1.25rem; font-size: 0.85rem; }
-`;
 // DELIBERATELY not a scroll container. `overflow-x: auto` here computed
 // overflow-y to `auto` as well, which made this the nearest scrollport -- the
 // sticky header then pinned to THIS box (which never scrolls vertically) and
@@ -453,10 +449,8 @@ function ArtConsoleAdmin() {
   const stopBatch = useStopArtBatch();
   const requeue = useRequeueStale();
   const clearQueue = useClearArtQueue();
-  const clearGroups = useClearArtGroups();
   // One /clear per action. isPending is not true yet when a double-click's
   // second click lands, so the disabled prop alone let two through (SOMET-593).
-  const [dropFlight] = useState(singleFlight);
   const requeueFailures = useRequeueFailures();
 
   // SOMET-571. A deep link from the Skill Tree tab (`?kind=&art=&key=`) seeds
@@ -641,28 +635,6 @@ function ArtConsoleAdmin() {
 
   const startBody = () => ({ concurrency: 1 });
   const onStart = () => startBatch.mutate(startBody());
-  // A size refusal names the queued groups that block it. Offered as ONE
-  // action -- drop exactly those, then start -- because the admin's intent is
-  // "run what can run"; the dropped subjects can be re-queued on a 1024
-  // provider later.
-  //
-  // Two sources (SOMET-594): the Start refusal, and a drain that found blocked
-  // groups queued MID-BATCH and is skipping them. Only the refusal starts after
-  // removing -- blockedPanel says which, and why.
-  const blocked = blockedPanel({ run, startError: startBatch.error, stats });
-  const onDropBlocked = () => {
-    if (!dropFlight.tryBegin()) return;
-    if (!window.confirm(
-      `Remove ${blocked.total} queued job(s) that would render below 1024px?\n\n`
-      + `${blocked.lines.join('\n')}\n\n`
-      + 'Other queued jobs are kept. Re-queue these subjects on a 1024 provider to draw them.',
-    )) { dropFlight.end(); return; }
-    clearGroups.mutate(blocked.groups, {
-      onSuccess: blocked.startAfter ? onStart : undefined,
-      onSettled: () => dropFlight.end(),
-    });
-  };
-
   // A same-tick second click joins the first submission instead of sending a
   // second POST whose reply would overwrite the first one's message.
   const enqueueSlot = useRef(null);
@@ -752,14 +724,14 @@ function ArtConsoleAdmin() {
       <ForgeStyleNote />
 
       <Bar>
-        <BatchOption title="Generate a fresh subject description on the GPU box before drawing">
+        <BatchOption title="Write a new description of each subject before drawing">
           <input
             type="checkbox"
             checked={forcePrompt}
             disabled={enqueue.isPending}
             onChange={(e) => setForcePrompt(e.target.checked)}
           />
-          Regenerate prompts with GPU box
+          Write new prompts first
         </BatchOption>
         <Button
           onClick={onEnqueue}
@@ -807,23 +779,6 @@ function ArtConsoleAdmin() {
         <Err>{promptIneligible} selected subject(s) build their own prompts and cannot use GPU prompt regeneration.</Err>
       )}
 
-      {blocked.show && (
-        <Blocked role="alert">
-          <Err>
-            {blocked.fromRun ? blocked.message : startBatch.error.message}
-          </Err>
-          <ul>{blocked.lines.map((l) => <li key={l}>{l}</li>)}</ul>
-          <Bar>
-            <Button onClick={onDropBlocked} disabled={clearGroups.isPending || startBatch.isPending}>
-              {blocked.label}
-            </Button>
-            {blocked.dismissable && <Secondary onClick={() => startBatch.reset()}>Dismiss</Secondary>}
-          </Bar>
-        </Blocked>
-      )}
-      {/* Every OTHER refused start (SOMET-535 rework 3): a Local start against
-          connector jobs, an empty queue, a provider precondition. The panel
-          above opens only for a size refusal, so these used to render nowhere. */}
       <ArtStartError error={startBatch.error} onDismiss={() => startBatch.reset()} />
 
       {/* THE ANSWER TO "is it generating?", in one box (SOMET-558).

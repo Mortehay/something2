@@ -336,7 +336,7 @@ export default function BuffAurasAdmin() {
       <h1 style={{ marginTop: 0 }}>Buff Auras</h1>
       <p style={{ color: 'var(--s2-text-muted)', marginTop: 0 }}>
         How each active buff draws on a character. One card per visual buff skill; druid forms and traps have none.
-        Sprites can also be drawn on the GPU box from the Sprite tab (group &quot;Buff auras&quot;).
+        Pictures can also be drawn on the Sprites tab, under Effects (group &quot;Buff auras&quot;).
       </p>
 
       {!isLoadingVisuals && !isVisualsError && <OpacityBar key={settings ? `${settings.main_opacity}|${settings.other_opacity}` : ''} settings={settings} />}

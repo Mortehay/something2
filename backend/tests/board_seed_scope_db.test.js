@@ -179,64 +179,26 @@ dbTest('seeding leaves player tables unchanged', async (t, pool) => {
   }
 });
 
-// applySeed never writes secretColumns (auth_token): the git file carries none
-// and the upsert's SET list is the exported columns only. So a git row that
-// overwrites a local provider leaves its token as it was; a token is never
-// taken from git.
-dbTest('ai_providers seeds with no token and keeps a local token', async (t, pool) => {
-  const gitFile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'sync', 'ai_providers.json'), 'utf8'));
-  const gitRows = gitFile.tables.ai_providers;
-  assert.ok(gitRows.length > 0);
-  assert.ok(gitRows.every((r) => !('auth_token' in r)), 'git file must not carry auth_token');
-  const target = gitRows[0];
-  const sentinel = `bs-token-${process.pid}`;
-  const get = async () => (await pool.query(
-    'SELECT base_url, auth_token FROM ai_providers WHERE sync_uuid = $1', [target.sync_uuid])).rows[0];
-  seedAll1('ai_providers');
-  const orig = await get();
-  assert.ok(orig, 'provider from git is missing after the first seed');
-  try {
-    await pool.query('UPDATE ai_providers SET auth_token = $2 WHERE sync_uuid = $1', [target.sync_uuid, sentinel]);
-    await editRow(pool, 'ai_providers', (await pool.query('SELECT id FROM ai_providers WHERE sync_uuid = $1', [target.sync_uuid])).rows[0].id,
-      'base_url', 'http://bs.invalid/edit');
-    seedAll1('ai_providers');
-    const after = await get();
-    assert.strictEqual(after.base_url, target.base_url, 'seed did not run: base_url not reset to git');
-    assert.strictEqual(after.auth_token === sentinel, true, 'a local token was overwritten or cleared by the seed');
-    const others = await pool.query(
-      'SELECT count(*)::int AS n, count(auth_token)::int AS withtoken FROM ai_providers WHERE sync_uuid <> $1', [target.sync_uuid]);
-    assert.ok(others.rows[0].n > 0);
-    assert.strictEqual(others.rows[0].withtoken, 0);
-  } finally {
-    await pool.query('UPDATE ai_providers SET auth_token = $2, base_url = $3 WHERE sync_uuid = $1',
-      [target.sync_uuid, orig.auth_token, orig.base_url]);
-  }
-});
-
-function seedAll1(id) {
-  seedGroup(id, 'seed');
-}
-
 dbTest('preview predicts a refusal', async (t, pool) => {
   // A git row whose by-uuid reference resolves nowhere: apply refuses it as
   // missing_ref. Nothing in the DB is changed; only the sync dir is a temp copy.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bs-sync-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'sync', 'tile_types.json'), 'utf8'));
-  const victim = doc.tables.tile_types.find((r) => r.ai_provider_id);
-  victim.ai_provider_id = '00000000-0000-4000-8000-00000000b10c';
-  fs.writeFileSync(path.join(dir, 'tile_types.json'), JSON.stringify(doc));
+  const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'sync', 'entities.json'), 'utf8'));
+  const victim = doc.tables.entity_types.find((r) => r.behavior_id);
+  victim.behavior_id = '00000000-0000-4000-8000-00000000b10c';
+  fs.writeFileSync(path.join(dir, 'entities.json'), JSON.stringify(doc));
   const env = { SEED_SYNC_DIR: dir };
-  const tables = ['tile_types', 'ai_providers', 'seed_export_runs', 'seed_row_hashes'];
+  const tables = ['entity_types', 'creature_behaviors', 'seed_export_runs', 'seed_row_hashes'];
   const before = await fingerprint(pool, tables);
-  const p = cli('preview', 'tile_types', env);
-  const m = /^tile_types preview (\{.*\})$/m.exec(p.out);
+  const p = cli('preview', 'entities', env);
+  const m = /^entities preview (\{.*\})$/m.exec(p.out);
   assert.ok(m, p.out + p.err);
   assert.ok(JSON.parse(m[1]).blocked >= 1, p.out);
-  assert.match(p.err, /^warn tile_types missing_ref /m);
-  const s = cli('seed', 'tile_types', env);
+  assert.match(p.err, /^warn entities missing_ref /m);
+  const s = cli('seed', 'entities', env);
   assert.strictEqual(s.status, 2, s.out + s.err);
-  assert.match(s.out, /^tile_types refused:missing_ref /m);
+  assert.match(s.out, /^entities refused:missing_ref /m);
   assert.deepStrictEqual(await fingerprint(pool, tables), before);
 });
 
@@ -267,7 +229,7 @@ dbTest('preview refuses as seed does: no export file, and a file newer than the 
 const GIT_WINS = ['--resolve=git', '--git-wins'];
 
 dbTest('git-wins overwrites a board edit whose baseline still matches git', async (t, pool) => {
-  seedAll1('tile_types');
+  seedGroup('tile_types', 'seed');
   const row = (await pool.query('SELECT id, color FROM tile_types ORDER BY id LIMIT 1')).rows[0];
   const colorOf = async () => (await pool.query('SELECT color FROM tile_types WHERE id = $1', [row.id])).rows[0].color;
   try {
@@ -292,7 +254,7 @@ dbTest('git-wins overwrites a board edit whose baseline still matches git', asyn
 
 dbTest('git-wins never deletes a row that exists only on this database', async (t, pool) => {
   const name = `bs_only_here_${process.pid}`;
-  seedAll1('tile_types');
+  seedGroup('tile_types', 'seed');
   try {
     await pool.query("INSERT INTO tile_types (name, color) VALUES ($1, '#010203')", [name]);
     const gw = cli('seed', 'tile_types', {}, GIT_WINS);

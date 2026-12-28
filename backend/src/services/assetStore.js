@@ -1,8 +1,8 @@
 const Minio = require('minio');
 
 // A lazily-built S3 client from env, with a test seam so routes can be
-// exercised without a live object store. The sprite-gen service writes objects
-// into the `sprites` bucket; this reads them back for the browser.
+// exercised without a live object store. Game art lives in
+// the `sprites` bucket.
 //
 // SOMET-379: every connection detail comes from the environment, so the store
 // can be MinIO in development and R2, Supabase Storage, B2 or a hosted MinIO
@@ -98,14 +98,8 @@ async function getObjectStream(key) {
   return getClient().getObject(BUCKET(), key);
 }
 
-// SOMET-327: write side. Until now every object in this bucket was written by
-// the Python sprite-gen service and this module only ever read them back. A
-// remote provider's image arrives as bytes in an HTTP response to THIS
-// process, so the backend needs to be able to store one.
-//
-// ensureBucket is called on the write path because a fresh environment may
-// have no bucket yet -- sprite-gen creates it lazily for the same reason, and
-// whichever of the two writes first should not fail.
+// SOMET-327: write side. ensureBucket is called on the write path because a fresh
+// environment may have no bucket yet.
 async function ensureBucket() {
   const bucket = BUCKET();
   const c = getClient();

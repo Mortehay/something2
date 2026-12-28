@@ -50,8 +50,7 @@ function paramFor(sql, params, column) {
   //
   // Also the CASE form, `<column> = CASE WHEN $A::boolean THEN $B ELSE ... END`,
   // which is how a column whose ABSENCE from the body must be distinguished
-  // from an explicit null is written on these routes -- behavior_id since
-  // SOMET-254, both pin columns since SOMET-342. The value under test is $B;
+  // from an explicit null is written on these routes, such as behavior_id. The value under test is $B;
   // $A is the was-it-sent flag, which a caller that cares about it can read
   // out of the SQL itself.
   const caseRe = new RegExp(`\\b${column}\\s*=\\s*CASE WHEN \\$\\d+::boolean THEN \\$(\\d+)`, 'i');
@@ -167,42 +166,6 @@ test('POST /api/entity-types passes an explicit prompt', async () => {
 
   assert.equal(res.status, 201);
   assert.equal(paramFor(sql, params, 'prompt'), 'a tall oak tree');
-});
-
-test('POST /api/entity-types defaults ai_provider_mode to default and ai_provider_id to null', async () => {
-  let params = null, sql = null;
-  __setPool({ query: withAuth(async (s, p) => { sql = s; params = p; return { rows: [{ id: 1 }] }; }) });
-
-  const res = await request(app).post('/api/entity-types').set(...AUTH).send({ name: 'Bush', color: '#0f0' });
-  assert.equal(res.status, 201);
-  assert.equal(paramFor(sql, params, 'ai_provider_mode'), 'default');
-  assert.equal(paramFor(sql, params, 'ai_provider_id'), null);
-});
-
-test('POST /api/entity-types passes explicit ai_provider_mode and ai_provider_id', async () => {
-  let params = null, sql = null;
-  __setPool({ query: withAuth(async (s, p) => { sql = s; params = p; return { rows: [{ id: 1 }] }; }) });
-
-  const res = await request(app).post('/api/entity-types').set(...AUTH).send({
-    name: 'Bush', color: '#0f0', ai_provider_mode: 'provider', ai_provider_id: 2,
-  });
-  assert.equal(res.status, 201);
-  assert.equal(paramFor(sql, params, 'ai_provider_mode'), 'provider');
-  assert.equal(paramFor(sql, params, 'ai_provider_id'), 2);
-});
-
-test('PUT /api/entity-types/:id updates ai_provider_mode and ai_provider_id', async () => {
-  let params = null, sql = null;
-  __setPool(putMock('Tree', async (s, p) => { sql = s; params = p; return { rows: [{ id: 5 }] }; }));
-
-  const res = await request(app)
-    .put('/api/entity-types/5')
-    .set(...AUTH)
-    .send({ name: 'Tree', color: '#0f0', ai_provider_mode: 'local', ai_provider_id: null });
-
-  assert.equal(res.status, 200);
-  assert.equal(paramFor(sql, params, 'ai_provider_mode'), 'local');
-  assert.equal(params[params.length - 1], '5'); // id is always last
 });
 
 // SOMET-228 (was F-005/SOMET-185): worlds.allowed_creature_types,
@@ -513,111 +476,6 @@ test('DELETE /api/entity-types/:id 404s when the row does not exist', async () =
   const res = await request(app).delete('/api/entity-types/999').set(...AUTH);
 
   assert.equal(res.status, 404);
-});
-
-// SOMET-342: the per-type generation pin, written through this route for the
-// first time. `paramFor` reads a value out by matching the placeholder in the
-// SQL, so these assert what the DB would actually receive rather than what the
-// handler happened to build.
-
-test('PUT /api/entity-types/:id writes the pin when one is sent', async () => {
-  let params = null, sql = null;
-  __setPool(putMock('Tree', async (s, p) => { sql = s; params = p; return { rows: [{ id: 5 }] }; }));
-
-  const res = await request(app)
-    .put('/api/entity-types/5')
-    .set(...AUTH)
-    .send({ name: 'Tree', color: '#0f0', ai_provider_mode: 'provider', ai_provider_id: 7 });
-
-  assert.equal(res.status, 200);
-  assert.equal(paramFor(sql, params, 'ai_provider_mode'), 'provider');
-  assert.equal(paramFor(sql, params, 'ai_provider_id'), 7);
-  assert.equal(params[params.length - 1], '5');
-});
-
-test('PUT /api/entity-types/:id leaves the pin alone when the body omits it', async () => {
-  // The guard that keeps every older client, script and test safe: a save that
-  // says nothing about the pin must not reset it. The CASE in the UPDATE is
-  // driven by this boolean, so it is the value worth asserting.
-  let params = null, sql = null;
-  __setPool(putMock('Tree', async (s, p) => { sql = s; params = p; return { rows: [{ id: 5 }] }; }));
-
-  const res = await request(app)
-    .put('/api/entity-types/5')
-    .set(...AUTH)
-    .send({ name: 'Tree', color: '#0f0' });
-
-  assert.equal(res.status, 200);
-  const pinSentIdx = Number(/ai_provider_mode = CASE WHEN \$(\d+)/.exec(sql)[1]) - 1;
-  assert.equal(params[pinSentIdx], false, 'an omitted pin must not be written');
-});
-
-test('PUT /api/entity-types/:id refuses an unknown mode with a 400, not a 500', async () => {
-  __setPool(putMock('Tree', async () => {
-    throw new Error('the UPDATE must not run for an invalid pin');
-  }));
-
-  const res = await request(app)
-    .put('/api/entity-types/5')
-    .set(...AUTH)
-    .send({ name: 'Tree', color: '#0f0', ai_provider_mode: 'sideways' });
-
-  assert.equal(res.status, 400);
-  assert.match(res.body.error, /ai_provider_mode must be one of/);
-});
-
-test('PUT /api/entity-types/:id refuses a provider pin with no target', async () => {
-  __setPool(putMock('Tree', async () => {
-    throw new Error('the UPDATE must not run for an invalid pin');
-  }));
-
-  const res = await request(app)
-    .put('/api/entity-types/5')
-    .set(...AUTH)
-    .send({ name: 'Tree', color: '#0f0', ai_provider_mode: 'provider' });
-
-  assert.equal(res.status, 400);
-  assert.match(res.body.error, /needs an ai_provider_id/);
-});
-
-// SOMET-453. The POST route gained the pin, and with it the cross-field rule
-// that PUT already enforced. These cover the half of that behaviour the
-// existing tests do not: what POST must REFUSE.
-//
-// The split matters and is easy to get backwards, so it is asserted from both
-// sides. `providerPinFieldError` answers "is each value a thing this column
-// can hold" and must ACCEPT mode 'provider' with no id yet -- a form mid-edit
-// is well-formed. `providerPinError` adds "is this a complete pin" and must
-// REJECT it, because a stored 'provider' with no target silently resolves to
-// whichever provider happens to be active, which is not what the admin asked
-// for.
-test('POST /api/entity-types rejects ai_provider_mode "provider" with no id', async () => {
-  __setPool({ query: withAuth(async () => { throw new Error('must not reach the INSERT'); }) });
-
-  const res = await request(app).post('/api/entity-types').set(...AUTH).send({
-    name: 'Bush', color: '#0f0', ai_provider_mode: 'provider',
-  });
-  assert.equal(res.status, 400);
-  assert.match(res.body.error, /needs an ai_provider_id/);
-});
-
-test('POST /api/entity-types rejects an invalid mode with a 400, not a database 500', async () => {
-  // Before this, the mode reached the INSERT and the column CHECK answered --
-  // a 500 with a constraint name in it.
-  __setPool({ query: withAuth(async () => { throw new Error('must not reach the INSERT'); }) });
-
-  const res = await request(app).post('/api/entity-types').set(...AUTH).send({
-    name: 'Bush', color: '#0f0', ai_provider_mode: 'gemini',
-  });
-  assert.equal(res.status, 400);
-  assert.match(res.body.error, /ai_provider_mode/);
-});
-
-test('the field-level and write-level pin checks disagree about a bare "provider", on purpose', () => {
-  const { providerPinFieldError, providerPinError } = require('../src/services/providerPin.js');
-  const bare = { ai_provider_mode: 'provider' };
-  assert.equal(providerPinFieldError(bare), null, 'a form mid-edit is well-formed');
-  assert.match(providerPinError(bare), /needs an ai_provider_id/, 'but it may not be stored');
 });
 
 test('POST /api/entity-types stores point_kind', async () => {

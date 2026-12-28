@@ -27,7 +27,6 @@ const SURFACES = [
   'backend-authority',
   'frontend-admin',
   'frontend-game',
-  'sprite-gen',
   'infra',
 ];
 

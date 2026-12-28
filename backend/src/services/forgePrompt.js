@@ -43,7 +43,7 @@ function avoidList(items) {
     .map((t) => t.trim().replace(/^no\s+/i, '')).filter(Boolean).join(', ').slice(0, MAX_AVOID);
 }
 
-const joined = (parts) => parts.filter(Boolean).join(', ').slice(0, MAX_PROMPT);
+const joined = (parts) => parts.filter((p) => typeof p === 'string' && p.trim()).join(', ').slice(0, MAX_PROMPT);
 
 const paletteText = (biome) => {
   const colours = (Array.isArray(biome?.palette) ? biome.palette : []).filter((c) => typeof c === 'string' && c.trim());

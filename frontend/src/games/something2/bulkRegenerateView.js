@@ -1,6 +1,5 @@
-// Pure view rules for BulkRegenerateButton. Split out for the same reason
-// providerForm.js is split out of SettingsAdmin.jsx: this project has no React
-// test renderer, so any logic left inside a component is logic nothing checks.
+// Pure view rules for BulkRegenerateButton. Split out so it can
+// be tested without a DOM: any logic left inside a component is logic nothing checks.
 //
 // The one rule worth stating: there is ONE run server-side, shared by both
 // registries. So the tiles button has to render sensibly while an ENTITIES run

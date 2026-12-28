@@ -4,7 +4,7 @@
 // Stored PNGs are always 8-bit, non-interlaced RGBA, because our trim and transparency
 // checks read only that form.
 const { alphaProfile, MIN_TRANSPARENT_PCT } = require('./pngAlpha.js');
-const remote = require('./remoteImageProvider.js');
+const { trimForStorage, storageKey } = require('./imageStorage.js');
 const assetStore = require('./assetStore.js');
 const { fromEnv } = require('./forgeClient.js');
 const { createForgeJobs, TERMINAL } = require('./forgeJobs.js');
@@ -14,8 +14,7 @@ const POLL_MS = 3000;
 // The service's queue is shared, so a job can wait a long time before it starts.
 const WAIT_MS = 60 * 60 * 1000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-// The dispatcher's stand-in for a provider row.
-const FORGE_PROVIDER = Object.freeze({ id: null, name: 'forge-assets', model: 'forge-assets', forge: true });
+const ENGINE = 'forge-assets'; // what the history records as the model
 
 // The picture is no good; asking for the same one again gives the same answer.
 class PictureError extends Error {}
@@ -41,7 +40,7 @@ async function toGamePng(buffer, { object, width, height }) {
     throw new PictureError(`The picture is only ${(Math.floor(gone * 10) / 10).toFixed(1)}% transparent; `
       + 'the background was not removed, so it would show as a square.');
   }
-  return remote.trimForStorage(image, 'object').buffer;
+  return trimForStorage(image, 'object').buffer;
 }
 
 function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ pool, client }), store = assetStore, pollMs = POLL_MS, waitMs = WAIT_MS }) {
@@ -56,7 +55,7 @@ function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ 
     if (!link) throw new PictureError(object ? 'Forge Assets did not remove the background.' : 'Forge Assets made no PNG.');
     const { buffer } = await client.download(link);
     const png = await toGamePng(buffer, { object, width: row.request.width, height: row.request.height });
-    const key = remote.storageKey({
+    const key = storageKey({
       bucket: store.BUCKET(), kind: object ? 'object' : 'tile', subject: row.asset_name, jobId: JOB_PREFIX + row.id,
     });
     await store.putObject(key, png, 'image/png');
@@ -117,21 +116,9 @@ function createForgeImages({ pool, client = fromEnv(), jobs = createForgeJobs({ 
     return result;
   }
 
-  // Same contract as remoteImageProvider.runGeneration, for the art queue.
-  async function runGeneration(registryId, _provider, req) {
-    remote.setJob(registryId, { status: 'running' });
-    try {
-      remote.setJob(registryId, { sentBody: { ...req.args, concept: await jobs.concept() } });
-      const result = await make(req);
-      remote.setJob(registryId, { status: 'done', progress: { done: 1, total: 1 }, result });
-    } catch (err) {
-      remote.setJob(registryId, { status: 'error', error: err.message });
-    }
-  }
-
-  return { start, make, document, runGeneration, concept: jobs.concept };
+  return { start, make, document, concept: jobs.concept };
 }
 
 const isForgeJobId = (id) => typeof id === 'string' && id.startsWith(JOB_PREFIX);
 
-module.exports = { createForgeImages, toGamePng, isForgeJobId, FORGE_PROVIDER, JOB_PREFIX };
+module.exports = { createForgeImages, toGamePng, isForgeJobId, ENGINE, JOB_PREFIX };

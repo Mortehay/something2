@@ -8,8 +8,7 @@ import { API_URL } from "../../config.js";
 //
 // authHeaders() is NOT optional: every /api/settings route is adminGuard'd,
 // READS INCLUDED. Without it the request 401s, noteAuthFailure fires, and the
-// admin is signed out the moment they open this tab -- the exact defect
-// useAiProviders.js documents at its own queryFn.
+// admin is signed out the moment they open this tab.
 export const GAME_SETTINGS_KEY = ["game-settings"];
 
 export function useGameSettings() {

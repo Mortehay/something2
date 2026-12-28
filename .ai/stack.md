@@ -36,7 +36,7 @@ Source of truth for each piece is the linked config file. Update those, then upd
 - MinIO — asset storage
 - Docker Compose orchestrates frontend + backend + game-engine + db + redis + minio for dev
 - Required env: `JWT_SECRET` (engine refuses to start without it; shared secret with backend) — see [.env](.env) and [engine/README.md](engine/README.md)
-- Required env: `SPRITE_GEN_SHARED_SECRET` (backend and sprite-gen both refuse to start without it; sprite-gen's `POST /generate` rejects any call missing this header — see [.env](.env))
+- Optional env: `FORGE_ASSETS_URL`, `FORGE_ASSETS_TOKEN` — the service that makes pictures, sprites and sounds; without them the game runs and only making new art is off
 
 ## Port convention
 

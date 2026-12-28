@@ -16,7 +16,6 @@ on without re-deriving your reasoning.
 | `backend-authority` | `backend/src/authority` | trusting client-supplied values, duplicate/race exploits |
 | `frontend-admin` | `frontend/src` excluding `games/*/src/js` | duplicated CRUD, missing error states, stale cache |
 | `frontend-game` | `frontend/src/games/something2/src/js` | god objects, coupling, per-frame cost |
-| `sprite-gen` | `sprite-gen/app` | path traversal, resource exhaustion, unbounded jobs |
 | `infra` | `compose/`, `Makefile`, `.env`, `backend/migrations` | secret handling, exposed ports, migration ordering |
 
 `engine/` is out of scope. It is paused and outdated. Never audit it.

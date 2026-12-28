@@ -12,8 +12,7 @@ import { API_URL } from "../../config.js";
 const KEY = ["bulk-image-run"];
 
 // authHeaders() is NOT optional: every /api/bulk-image-jobs route is
-// adminGuard'd, and a 401 here would sign the admin out mid-run. Same trap
-// documented in useAiProviders.js.
+// adminGuard'd, and a 401 here would sign the admin out mid-run.
 export function useBulkImageRun() {
   const { data, isLoading } = useQuery({
     queryKey: KEY,

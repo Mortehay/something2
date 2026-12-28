@@ -74,54 +74,6 @@ test('POST /api/entity-types/:id/image sets image, clears sprite, flips render_m
   assert.equal(res.body.render_mode, 'static');
 });
 
-test('POST /api/entity-types/:id/sprite with animated stores a flat sprite and render_mode animated', async () => {
-  const pool = mockPool([
-    [/UPDATE sprite_sets/i, () => ({ rows: [{ job_id: 'job7' }] })],
-    [/UPDATE entity_types SET sprite/i, () => ({ rows: [{ id: 5 }] })],
-  ]);
-  __setPool(pool);
-
-  const res = await request(app).post('/api/entity-types/5/sprite').set(...AUTH)
-    .send({
-      atlas_key: 'sprites/objects/Torch/atlas.png',
-      manifest_key: 'sprites/objects/Torch/atlas.json',
-      frames: 4, job_id: 'job7', animated: true,
-    });
-
-  assert.equal(res.status, 200);
-  const upd = pool.calls.find((c) => /UPDATE entity_types SET sprite/i.test(c.sql));
-  const stored = JSON.parse(upd.params[0]);
-  // Flat atlases key frames "0","1",… — claiming a static_frame of 'S/0' would
-  // point the renderer at a frame this manifest does not contain.
-  assert.deepEqual(stored, {
-    atlas_key: 'sprites/objects/Torch/atlas.png',
-    manifest_key: 'sprites/objects/Torch/atlas.json',
-    frames: 4,
-  });
-  assert.equal(upd.params[1], 'animated');
-});
-
-test('POST /api/entity-types/:id/sprite without animated keeps the directional static behaviour', async () => {
-  const pool = mockPool([
-    [/UPDATE sprite_sets/i, () => ({ rows: [{ job_id: 'job7' }] })],
-    [/UPDATE entity_types SET sprite/i, () => ({ rows: [{ id: 5 }] })],
-  ]);
-  __setPool(pool);
-
-  const res = await request(app).post('/api/entity-types/5/sprite').set(...AUTH)
-    .send({
-      atlas_key: 'sprites/Wolf/atlas.png',
-      manifest_key: 'sprites/Wolf/atlas.json',
-      job_id: 'job7',
-    });
-
-  assert.equal(res.status, 200);
-  const upd = pool.calls.find((c) => /UPDATE entity_types SET sprite/i.test(c.sql));
-  const stored = JSON.parse(upd.params[0]);
-  assert.equal(stored.static_frame, 'S/0');
-  assert.equal(upd.params[1], 'static');
-});
-
 test('entity generation routes reject a missing token', async () => {
   __setPool(mockPool([]));
   for (const path of ['/api/entity-jobs', '/api/entity-types/5/image']) {

@@ -2,10 +2,13 @@
 const express = require('express');
 const { ForgeError } = require('../services/forgeClient.js');
 const { SpriteError, ACTIONS, DEFAULT_ACTIONS } = require('../services/forgeSprites.js');
+const { BODY_PLANS, CLASSIFY_CHUNK } = require('../services/creatureBodyPlan.js');
 
 const MAX_TARGETS = 1000;
 const MAX_ID = 2147483647;
 const isId = (n) => Number.isInteger(n) && n > 0 && n <= MAX_ID;
+
+const idsFrom = (list, max) => (Array.isArray(list) && list.length > 0 && list.length <= max && list.every(isId) ? [...new Set(list)] : null);
 
 function targetsFrom(list) {
   if (!Array.isArray(list) || !list.length || list.length > MAX_TARGETS) return null;
@@ -33,7 +36,7 @@ function forgeSpriteRoutes(sprites, adminGuard) {
   };
 
   router.get('/', handler(async (req, res) => {
-    res.json({ subjects: await sprites.subjects(), actions: Object.keys(ACTIONS), default_actions: DEFAULT_ACTIONS });
+    res.json({ subjects: await sprites.subjects(), actions: Object.keys(ACTIONS), default_actions: DEFAULT_ACTIONS, bodies: BODY_PLANS, detect_limit: CLASSIFY_CHUNK });
   }));
 
   router.post('/', handler(async (req, res) => {
@@ -44,6 +47,23 @@ function forgeSpriteRoutes(sprites, adminGuard) {
       return res.status(400).json({ error: 'actions must be a list of names.' });
     }
     return res.status(202).json(await sprites.enqueue(targets, { ...(actions && { actions: [...new Set(actions)] }), userId: req.user?.id ?? null }));
+  }));
+
+  router.post('/body', handler(async (req, res) => {
+    const ids = idsFrom(req.body?.entity_ids, MAX_TARGETS);
+    const plan = req.body?.body_plan ?? null;
+    if (!ids || (plan !== null && !BODY_PLANS.includes(plan))) return res.status(400).json({ error: 'Choose creatures and one of the known bodies.' });
+    return res.json({ updated: await sprites.setBody(ids, plan) });
+  }));
+
+  router.post('/body/detect', handler(async (req, res) => {
+    const ids = idsFrom(req.body?.entity_ids, CLASSIFY_CHUNK);
+    if (!ids) return res.status(400).json({ error: `Choose 1 to ${CLASSIFY_CHUNK} creatures.` });
+    try {
+      return res.json(await sprites.detectBody(ids));
+    } catch (err) {
+      return res.status(err.busy ? 503 : 502).json({ error: `The text model could not answer: ${err.message}` });
+    }
   }));
 
   router.get('/:id', handler(async (req, res, id) => { res.json(await sprites.detail(id)); }));

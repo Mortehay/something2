@@ -17,7 +17,7 @@ const path = require('path');
 const dotenv = require('dotenv');
 const { Pool } = require('pg');
 const assetStore = require('../src/services/assetStore.js');
-const { trimForStorage } = require('../src/services/remoteImageProvider.js');
+const { trimForStorage } = require('../src/services/imageStorage.js');
 const { seedArt, parseArgs } = require('../src/services/artSeed.js');
 const { seedSprites } = require('../src/services/spriteSeed.js');
 

@@ -21,9 +21,7 @@
 //   * unbounded response bodies        -- a hostile or broken service must not
 //                                         be able to exhaust this process
 //
-// Validation happens HERE, at call time, as well as at save time in
-// aiProviders.js. Both are necessary: the column can be edited straight in
-// psql, so the call site cannot trust what it reads.
+// Validation happens HERE, at call time: the call site cannot trust what it reads.
 
 const MAX_REDIRECTS = 3;
 

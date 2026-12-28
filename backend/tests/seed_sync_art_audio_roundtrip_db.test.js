@@ -722,13 +722,13 @@ dbTest('a Sprite-tab opt-in survives export → seed even when the active descri
   const desc = require('../src/services/artPromptDescriptions.js');
   // (a) opted in, then rewritten in the art console. (b) opted in, then reverted.
   for (const key of ['sx_aa_optin_a', 'sx_aa_optin_b']) {
-    await desc.replace(pool, 'entity', key, { text: `sx sprite ${key}`, origin: 'sprite' });
+    await desc.replace(pool, 'vfx', key, { text: `sx sprite ${key}`, origin: 'sprite' });
   }
-  await desc.replace(pool, 'entity', 'sx_aa_optin_a', { text: 'sx console wolf', model: 'm' });
-  await desc.clear(pool, 'entity', 'sx_aa_optin_b');
+  await desc.replace(pool, 'vfx', 'sx_aa_optin_a', { text: 'sx console wolf', model: 'm' });
+  await desc.clear(pool, 'vfx', 'sx_aa_optin_b');
   const KEYS = ['sx_aa_optin_a', 'sx_aa_optin_b'];
   const templates = new Map(KEYS.map((k) => [k, `tpl ${k}`]));
-  const lane = async () => [...(await spritePrompts.spritePromptsFor(pool, 'entity', templates)).values()]
+  const lane = async () => [...(await spritePrompts.spritePromptsFor(pool, 'vfx', templates)).values()]
     .map((r) => [r.prompt, r.source]);
   const before = await lane();
   assert.deepStrictEqual(before, [['sx console wolf', 'description'], ['tpl sx_aa_optin_b', 'template']]);
@@ -757,7 +757,7 @@ dbTest('a Sprite-tab opt-in survives export → seed even when the active descri
   await applySeed(pool, 'art', decisions, { signature: p.signature, store });
   assert.deepStrictEqual(await lane(), before, 'imports as opted in: follows the art-console text');
   // (b) is still opted in: a later art-console description is followed.
-  await desc.replace(pool, 'entity', 'sx_aa_optin_b', { text: 'sx console later', model: 'm' });
+  await desc.replace(pool, 'vfx', 'sx_aa_optin_b', { text: 'sx console later', model: 'm' });
   assert.deepStrictEqual((await lane())[1], ['sx console later', 'description']);
 });
 

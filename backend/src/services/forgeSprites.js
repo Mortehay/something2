@@ -10,6 +10,7 @@ const assetStore = require('./assetStore.js');
 const { packSheet, SheetError, DIRECTIONS } = require('./forgeSpriteSheet.js');
 const { plainSubject } = require('./forgePrompt.js');
 const artDescriptions = require('./artPromptDescriptions.js');
+const bodyPlans = require('./creatureBodyPlan.js');
 const { requestAutoShrink } = require('./imageAutoShrink.js');
 
 const ENDED = ['done', 'failed', 'cancelled'];
@@ -83,7 +84,7 @@ const SUBJECTS = `
     FROM character_appearances a JOIN entity_types e ON e.id = a.entity_type_id AND e.is_playable`;
 const subjectKey = (r) => `${r.entity_type_id}:${r.appearance_variant ?? 0}`;
 
-function createForgeSprites({ pool, client, store = assetStore, pollMs = POLL_MS, maxOpen = MAX_OPEN, log = console }) {
+function createForgeSprites({ pool, client, store = assetStore, classify = bodyPlans.classify, pollMs = POLL_MS, maxOpen = MAX_OPEN, log = console }) {
   let timer = null;
   let ticking = null;
 
@@ -126,13 +127,42 @@ function createForgeSprites({ pool, client, store = assetStore, pollMs = POLL_MS
       const set = sets.get(subjectKey(s));
       return {
         entity_id: s.entity_type_id, variant: s.appearance_variant, name: s.name, boss_tier: s.boss_tier,
-        image: s.image, has_source: Boolean(sourceOf(s.image)), has_sheet: Boolean(s.sheet),
+        body_plan: s.body_plan, image: s.image, has_source: Boolean(sourceOf(s.image)), has_sheet: Boolean(s.sheet),
         set: set ? {
           id: set.id, status: set.status, error: set.error, actions: set.actions, updated_at: set.updated_at,
           jobs_done: set.jobs.filter((j) => JOB_ENDED.includes(j.state)).length, jobs_total: set.jobs.length,
         } : null,
       };
     });
+  }
+
+  // Which body each creature has; animals are told to walk on four legs. A person's choice is
+  // never replaced by the text model's; null lets the model decide again.
+  async function setBody(ids, plan) {
+    const { rowCount } = await pool.query(
+      `UPDATE entity_types SET body_plan = $2, body_plan_source = $3
+        WHERE id = ANY($1::int[]) AND is_creature AND NOT COALESCE(is_playable, false)`,
+      [ids, plan, plan === null ? null : 'admin'],
+    );
+    return rowCount;
+  }
+
+  async function detectBody(ids) {
+    const { rows } = await pool.query(
+      `SELECT id, name, prompt FROM entity_types
+        WHERE id = ANY($1::int[]) AND is_creature AND NOT COALESCE(is_playable, false)
+          AND body_plan_source IS DISTINCT FROM 'admin'`,
+      [ids],
+    );
+    const found = rows.length ? await classify(pool, rows) : new Map();
+    for (const [id, plan] of found) {
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query(
+        `UPDATE entity_types SET body_plan = $2, body_plan_source = 'llm'
+          WHERE id = $1 AND body_plan_source IS DISTINCT FROM 'admin'`, [id, plan],
+      );
+    }
+    return { detected: Object.fromEntries(found), undecided: rows.map((r) => r.id).filter((id) => !found.has(id)) };
   }
 
   async function describe(subject) {
@@ -384,7 +414,7 @@ function createForgeSprites({ pool, client, store = assetStore, pollMs = POLL_MS
     timer = null;
   }
 
-  return { subjects, enqueue, detail, review, redo, picture, use, cancel, tick, start, stop };
+  return { subjects, setBody, detectBody, enqueue, detail, review, redo, picture, use, cancel, tick, start, stop };
 }
 
 module.exports = { createForgeSprites, SpriteError, sourceOf, bodyPx, actionDetail, ACTIONS, DEFAULT_ACTIONS };

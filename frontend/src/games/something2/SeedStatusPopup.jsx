@@ -1,6 +1,5 @@
 // SOMET-638. The popup a status badge opens: what differs, since when, and the
 // one button that fixes it (status-popup mockup).
-import { Link } from 'react-router-dom';
 import styled from 'styled-components';
 import { useSeedPreview } from './useSeedExport.js';
 import { statusBadge, kindLabel, tableLabel, exportBlockReason, seedBlockReason, BUSY_TEXT, pendingCopiesNote } from './seedExportModel.js';
@@ -93,7 +92,6 @@ export default function SeedStatusPopup({ group, onClose, onExport, onSeed, onRe
         )}
 
         <Acts>
-          {group.status === 'tokens_missing' && <Link to="/game/settings"><Btn as="span">Set token (AI Providers)</Btn></Link>}
           {group.inGit && wantsRows && (
             <Btn $primary={group.status === 'git_newer'} disabled={Boolean(seedWhy)} title={seedWhy || undefined}
               onClick={onSeed}>Seed {group.label} (preview)…</Btn>

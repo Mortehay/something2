@@ -3,13 +3,13 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// F-041 (SOMET-221): unlike JWT_SECRET and SPRITE_GEN_SHARED_SECRET, which
+// F-041 (SOMET-221): unlike JWT_SECRET, which
 // docker-compose.yml requires via `${VAR:?message}` sourced from the
 // gitignored .env, the Postgres and MinIO credentials were literal values
 // hardcoded directly in this tracked file (POSTGRES_PASSWORD in the db
 // service; MINIO_ROOT_PASSWORD in the minio service; the same value
-// duplicated again as MINIO_SECRET_KEY in both backend and sprite-gen's
-// environments; and again inline inside the DATABASE_URL connection strings
+// duplicated again as MINIO_SECRET_KEY in the backend's
+// environment; and again inline inside the DATABASE_URL connection strings
 // in backend and game-engine). A developer rotating any of these could only
 // do so by editing this tracked file, committing the new credential in
 // cleartext.
@@ -17,7 +17,7 @@ const path = require('node:path');
 // This test does not check for any *value* (no secret literals appear here
 // or in the compose file after the fix) -- only that every place a
 // password-class credential is consumed uses the required-with-no-silent-
-// default `${VAR:?...}` pattern, matching the JWT_SECRET/SPRITE_GEN_SHARED_SECRET
+// default `${VAR:?...}` pattern, matching the JWT_SECRET
 // convention. Usernames (POSTGRES_USER, MINIO_ROOT_USER/MINIO_ACCESS_KEY) and
 // non-secret config (POSTGRES_DB, ports) are deliberately out of scope --
 // they aren't the credential half of the pair.
@@ -65,11 +65,11 @@ test('MinIO root/secret password has no literal default and is required via .env
     'MINIO_SECRET_KEY must not be a hardcoded literal in the tracked compose file'
   );
   const matches = text.match(new RegExp(requiredPattern('MINIO_ROOT_PASSWORD').source, 'g')) || [];
-  // minio's own MINIO_ROOT_PASSWORD, plus MINIO_SECRET_KEY in backend and sprite-gen.
+  // minio's own MINIO_ROOT_PASSWORD, plus MINIO_SECRET_KEY in backend.
   assert.strictEqual(
-    matches.length, 3,
-    `expected 3 required ${'${MINIO_ROOT_PASSWORD:?...}'} references (minio, backend ` +
-    `MINIO_SECRET_KEY, sprite-gen MINIO_SECRET_KEY), found ${matches.length}`
+    matches.length, 2,
+    `expected 2 required ${'${MINIO_ROOT_PASSWORD:?...}'} references (minio, backend ` +
+    `MINIO_SECRET_KEY), found ${matches.length}`
   );
 });
 

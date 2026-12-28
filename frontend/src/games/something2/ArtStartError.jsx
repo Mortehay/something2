@@ -1,7 +1,7 @@
 import styled from 'styled-components';
 import { startErrorMessage } from './artSelection.js';
 
-// SOMET-535 rework 3. A refused Start that the Blocked panel does not cover.
+// A refused Start.
 // Its own component so the render itself is testable in vitest's node
 // environment (renderToStaticMarkup) without mounting the whole console.
 const Box = styled.section`

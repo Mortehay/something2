@@ -59,7 +59,7 @@ test('summarizePreview without --resolve leaves undecided rows uncounted', () =>
 });
 
 test('BOARD_SEED_GROUPS is the ordered board list and all ids are registered', () => {
-  assert.deepStrictEqual(BOARD_SEED_GROUPS, ['ai_providers', 'tile_types', 'items', 'attack_effects', 'aura_effects',
+  assert.deepStrictEqual(BOARD_SEED_GROUPS, ['tile_types', 'items', 'attack_effects', 'aura_effects',
     'buff_visuals', 'status_visuals', 'creature_behaviors', 'entities', 'biomes', 'skill_tree', 'progression', 'quests']);
   const ids = new Set(GROUPS.map((g) => g.id));
   for (const g of BOARD_SEED_GROUPS) assert.ok(ids.has(g), g);
@@ -116,7 +116,7 @@ test('the real CLI prints one line per group in one process, the same lines as o
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'seed-sync.js'), 'preview', ...args, '--resolve=git', '--git-wins'],
     { env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL }, encoding: 'utf8' });
   if (!process.env.TEST_DATABASE_URL) return; // read-only against the scratch database; nothing to compare without one
-  const groups = ['ai_providers', 'items', 'quests'];
+  const groups = ['biomes', 'items', 'quests'];
   const one = groups.map((g) => run(`--group=${g}`).stdout.trim());
   const many = run(`--groups=${groups.join(',')}`);
   assert.strictEqual(many.status, 0, many.stderr);

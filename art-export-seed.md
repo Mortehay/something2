@@ -168,6 +168,6 @@ to see the game as intended. Tiles and entities are never downscaled.
 
 ## Not covered
 
-- Directional / animated sprite sets (atlas + manifest) -- still sprite-gen's
-  business.
+- Directional / animated sprite sets (atlas + manifest): export them with the
+  Seed/Export tab's Art group.
 - The Orange Pi targets (`pi-seed-*`) do not yet wrap `art-seed`.

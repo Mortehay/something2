@@ -28,9 +28,7 @@
 // not guessed. Words that sound right are the ones that break it: "tile",
 // "seamless" and "repeating pattern" produce stripes or asset sheets, and
 // "isometric" makes the model draw an entire village scene. Describe the
-// material and the camera angle instead. sprite-gen's build_tile_prompt uses
-// the opposite vocabulary because local sd-turbo responds to it differently;
-// the two are not interchangeable.
+// material and the camera angle instead.
 //
 // Negatives live in the provider's request_template -- `negative_prompt` is a
 // separate API field and cannot travel inside this string. See

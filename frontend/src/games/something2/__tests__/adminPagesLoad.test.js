@@ -4,8 +4,8 @@ import { describe, it, expect } from 'vitest';
 //
 // Why this exists: adding the shared loading spinner touched all 13 admin pages,
 // and a bad import placement broke four of them. The suite caught only two --
-// ArtConsoleAdmin, EntityTypesAdmin and SettingsAdmin had no smoke test at all,
-// so three files that could not even be transformed went green. Per-page smoke
+// three pages had no smoke test at all,
+// so files that could not even be transformed went green. Per-page smoke
 // files only cover the pages someone remembered to write one for, which is
 // exactly the set that fails to include a newly added page.
 //

@@ -3,7 +3,7 @@ import styled from 'styled-components';
 import { assetUrl } from './useTileSprites.js';
 import { previewAngles, previewFrameAt, previewSprite, previewRotation, effectStatusLabel } from './effectSprites.js';
 
-const Hint = styled.p`margin: 0.35rem 0; color: var(--s2-text-muted); font-size: 0.85rem;`;
+const Hint = styled.p`margin: 0.35rem 0; color: var(--s2-text-muted); font-size: 1.2rem;`;
 const Button = styled.button`
   border: 0; border-radius: 6px; padding: 0.35rem 0.8rem; cursor: pointer;
   color: var(--s2-on-accent); background: var(--s2-accent); font-weight: 700;
@@ -37,7 +37,7 @@ export function effectThumbStyle(sprite, blend) {
 // Additive effects go on a dark background with 'lighter'; alpha-blended ones on mid-grey so
 // dark art shows.
 // A done candidate plays by its own job atlas (previewSprite). onRedraw queues the
-// effect again with the job's frames/loop; onApprove approves a done candidate.
+// effect again; onApprove approves a done candidate.
 export function EffectStripPreview({ subject, onClose, onRedraw = null, onApprove = null, pending = false }) {
   const ref = useRef(null);
   const sprite = previewSprite(subject);
@@ -97,17 +97,6 @@ export function EffectStripPreview({ subject, onClose, onRedraw = null, onApprov
       </Panel>
     </Overlay>
   );
-}
-
-// What the preview's Redraw queues: the effect again with its job's frames and
-// loop (an aura always loops and a burst never does, so loop is never sent for them).
-export function effectRedrawTarget(subject) {
-  const t = { subject_kind: subject.subject_kind, name: subject.name };
-  const frames = subject.job?.frames;
-  if (Number.isInteger(frames)) t.frames = frames;
-  const loop = subject.job?.loop;
-  if (typeof loop === 'boolean' && (subject.kind === 'projectile' || subject.kind === 'beam')) t.loop = loop;
-  return t;
 }
 
 export default EffectStripPreview;

@@ -16,18 +16,6 @@
 // the composed prompt (kept in its own column) and can carry provider
 // credentials in nested override blocks, which must not be written to a table
 // the admin UI reads back.
-//
-// THE GAP THIS CLOSED. It first recorded only width and height, because the
-// dispatcher's own request object has never held steps, cfg_scale or the
-// sampler -- those live in the PROVIDER's request_template and are merged in
-// remoteImageProvider at send time. A history that records the subject but not
-// the parameters cannot answer "why did this run differ from that one" after a
-// template edit. runGeneration now publishes the final payload on its registry
-// entry and the dispatcher passes THAT here, so what is stored is what was
-// sent. When the payload cannot be seen -- a failure before the request was
-// composed, or an evicted registry entry -- this falls back to the dispatcher's
-// intent, which is the honest record for a subject that never reached the
-// provider.
 function paramsFrom(req) {
   if (!req || typeof req !== 'object') return {};
   const out = {};
@@ -43,22 +31,21 @@ function paramsFrom(req) {
 }
 
 async function record(db, {
-  job, provider, req, outcome, error = null, imageKey = null, promptModel = null,
+  job, model = null, req, outcome, error = null, imageKey = null, promptModel = null,
 }) {
   try {
     await db.query(
       `INSERT INTO art_generations
          (subject_kind, subject_key, art_job_id, composed_prompt, seed, model,
-          provider_id, params, image_key, outcome, error, prompt_model)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          params, image_key, outcome, error, prompt_model)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         job.subject_kind,
         job.subject_key,
         job.id ?? null,
         (req && req.prompt) || null,
         job.seed ?? null,
-        (provider && provider.model) || null,
-        (provider && provider.id) || null,
+        model,
         JSON.stringify(paramsFrom(req)),
         imageKey,
         outcome,

@@ -4,7 +4,7 @@ const { Pool } = require('pg');
 const { GROUPS, getGroup, tableSpecs, soleSpec, liveColumns, fkProblems, nameRefProblems, _withTestGroups } = require('../src/services/seedSync/registry.js');
 const { deterministicUuid } = require('../src/services/seedSync/canonical.js');
 const { renameCascadesFor } = require('../src/services/seedSync/applySeed.js');
-const { withSeedSyncLock, cleanupSx } = require('./helpers/seedSyncTest.js');
+const { withSeedSyncLock, cleanupSx, withSecretGroup } = require('./helpers/seedSyncTest.js');
 
 const DB_URL = process.env.TEST_DATABASE_URL
   || process.env.DATABASE_URL
@@ -29,7 +29,7 @@ function dbTest(name, body) {
 
 test('getGroup throws on unknown id and GROUPS is in seed order', () => {
   assert.deepStrictEqual(GROUPS.map((g) => g.id), [
-    'ai_provider_templates', 'ai_providers', 'tile_types', 'items', 'attack_effects', 'aura_effects', 'buff_visuals', 'status_visuals', 'creature_behaviors', 'entities',
+    'tile_types', 'items', 'attack_effects', 'aura_effects', 'buff_visuals', 'status_visuals', 'creature_behaviors', 'entities',
     'biomes', 'skill_tree', 'progression', 'maps', 'quests', 'art', 'audio',
   ]);
   assert.throws(() => getGroup('nope'), /unknown group/);
@@ -87,7 +87,7 @@ test('art and audio are binary groups writing their tables in order', () => {
 
   const art = Object.fromEntries(tableSpecs(getGroup('art')).map((s) => [s.table, s]));
   assert.deepStrictEqual(art.catalog_art.naturalKey, ['subject_kind', 'subject_key']);
-  assert.deepStrictEqual(art.catalog_art.refs, { provider_id: { table: 'ai_providers', by: 'uuid' } });
+  assert.deepStrictEqual(art.catalog_art.refs, {});
   const ca = art.catalog_art.assets.image;
   assert.strictEqual(ca.type, 'image');
   const dirs = { skill: 'textures/skills', passive_label: 'textures/passives', character_appearance: 'textures/character-appearances', item: 'textures/items', boss: 'textures/catalog/boss' };
@@ -135,7 +135,7 @@ test('art and audio are binary groups writing their tables in order', () => {
   assert.strictEqual(au.audio_clips.rowFilter, 'EXISTS (SELECT 1 FROM audio_bindings b WHERE b.clip_id = audio_clips.id)');
   assert.strictEqual(au.audio_clips.omit.id, 'local');
   assert.ok(au.audio_clips.omit.created_at);
-  assert.deepStrictEqual(au.audio_clips.refs, { provider_id: { table: 'ai_providers', by: 'uuid' } });
+  assert.deepStrictEqual(au.audio_clips.refs, {});
   assert.strictEqual(au.audio_clips.assets.storage_key.type, 'audio');
   assert.strictEqual(au.audio_clips.assets.storage_key.dir({ kind: 'sfx' }), 'audio/sfx');
   assert.deepStrictEqual(au.audio_bindings.naturalKey, ['subject_kind', 'subject_key', 'slot', 'clip_id']);
@@ -176,10 +176,8 @@ test('plan-2 fixed decisions (brief) are registered as decided', () => {
   for (const c of ['image', 'sprite', 'render_mode', 'display_width', 'display_height', 'prompt', 'idle_fx']) {
     assert.strictEqual(et.omit[c], 'art group (plan 3)', `entity_types.${c}`);
   }
-  assert.strictEqual(et.omit.ai_provider_mode, 'per-PC');
   assert.deepStrictEqual(et.refs, {
     behavior_id: { table: 'creature_behaviors', by: 'uuid' },
-    ai_provider_id: { table: 'ai_providers', by: 'uuid' },
     element: { table: 'elements', by: 'key', keyCol: 'name' },
     point_kind: { table: 'world_point_kinds', by: 'key', keyCol: 'kind' },
   });
@@ -219,7 +217,7 @@ test('plan-2 fixed decisions (brief) are registered as decided', () => {
   assert.deepStrictEqual(gs.naturalKey, ['key']);
   assert.deepStrictEqual(Object.keys(gs.omit).sort(), ['sync_uuid', 'updated_at']);
   assert.strictEqual(gs.validate, 'game_settings');
-  assert.deepStrictEqual(specOf('tile_types').refs, { ai_provider_id: { table: 'ai_providers', by: 'uuid' } });
+  assert.deepStrictEqual(specOf('tile_types').refs, {});
 });
 
 // Natural keys must equal the plan-2 migration's deterministic backfill keys,
@@ -312,13 +310,6 @@ dbTest('FK order guard flags a forward in-group FK and a later-group FK', async 
   } : g));
   assert.ok(fkOrderProblems(fks, undeferred).problems
     .includes('world_point_kinds.default_entity_type_id -> entity_types: points forward inside entities'));
-  // ai_providers last (the old order) is caught too: two groups pin a provider.
-  const ai = getGroup('ai_providers');
-  const aiLast = fkOrderProblems(fks, [...GROUPS.filter((g) => g !== ai), ai]).problems;
-  for (const p of ['tile_types.ai_provider_id -> ai_providers: group ai_providers seeds after tile_types',
-    'entity_types.ai_provider_id -> ai_providers: group ai_providers seeds after entities']) {
-    assert.ok(aiLast.includes(p), p);
-  }
 });
 
 // A slice group registered LAST must not drag its table to the end: the guard
@@ -364,7 +355,7 @@ test('every group is an ordered list of TableSpecs', () => {
     }
   }
   // Plan-1 groups stay single-table.
-  for (const id of ['tile_types', 'quests', 'ai_providers']) {
+  for (const id of ['tile_types', 'quests']) {
     assert.deepStrictEqual(tableSpecs(getGroup(id)).map((s) => s.table), [id]);
   }
 });
@@ -429,20 +420,17 @@ dbTest('nameRefProblems flags a bad shape, a missing column/target and an omitte
     [{ column: 'auras', target: 'aura_effects.name', problem: 'not_exported' }]);
 });
 
-// The guard must be able to fail: tile_types.ai_provider_id is a real FK.
+// The guard must be able to fail: tile_types.ai_provider_id is a real FK (retired, so omitted).
 dbTest('fkProblems flags an uncovered FK column, a wrong ref target and a ref on a non-FK column', async (t, pool) => {
   const tt = getGroup('tile_types').tables[0];
-  const omitRest = tt.omit;
-  assert.ok(!('ai_provider_id' in omitRest), 'ai_provider_id is a ref since plan 2, not omitted');
-  assert.deepStrictEqual(await fkProblems(pool, { ...tt, refs: {} }),
-    [{ column: 'ai_provider_id', problem: 'uncovered', target: 'ai_providers' }]);
-  assert.deepStrictEqual(
-    await fkProblems(pool, { ...tt, omit: omitRest, refs: { ai_provider_id: { table: 'quests', by: 'uuid' } } }),
+  const { ai_provider_id: retired, ...omitRest } = tt.omit;
+  assert.ok(retired);
+  const at = (refs) => fkProblems(pool, { ...tt, omit: omitRest, refs });
+  assert.deepStrictEqual(await at({}), [{ column: 'ai_provider_id', problem: 'uncovered', target: 'ai_providers' }]);
+  assert.deepStrictEqual(await at({ ai_provider_id: { table: 'quests', by: 'uuid' } }),
     [{ column: 'ai_provider_id', problem: 'wrong_target', target: 'ai_providers', declared: 'quests' }]);
-  assert.deepStrictEqual(
-    await fkProblems(pool, { ...tt, omit: omitRest, refs: { ai_provider_id: { table: 'ai_providers', by: 'uuid' } } }), []);
-  assert.deepStrictEqual(
-    await fkProblems(pool, { ...tt, refs: { ...tt.refs, name: { table: 'ai_providers', by: 'uuid' } } }),
+  assert.deepStrictEqual(await at({ ai_provider_id: { table: 'ai_providers', by: 'uuid' } }), []);
+  assert.deepStrictEqual(await fkProblems(pool, { ...tt, refs: { name: { table: 'ai_providers', by: 'uuid' } } }),
     [{ column: 'name', problem: 'not_a_fk', target: null, declared: 'ai_providers' }]);
 });
 
@@ -482,18 +470,13 @@ test('_withTestGroups registers groups for the callback only', async () => {
   await assert.rejects(_withTestGroups([{ ...g, id: 'quests' }], async () => {}), /already/);
 });
 
-// Frozen Plan-1 omit/secret lists: the refactor must export exactly what
-// Plan 1 exported (plus the unified-provider-kinds discovery cache, a machine
-// cache like models_cache), except tile_types.ai_provider_id, which plan 2 (Task 6,
-// ruling R1) exports as a ref (the provider's sync_uuid).
+// Frozen omit/secret lists of the single-table groups.
 const PLAN1 = {
-  tile_types: { omit: ['id', 'created_at', 'updated_at', 'image', 'render_mode', 'sprite', 'sync_uuid'], secret: [] },
-  quests: { omit: ['id', 'created_at', 'sync_uuid'], secret: [] },
-  ai_providers: {
-    omit: ['id', 'created_at', 'updated_at', 'sync_uuid', 'models_cache', 'models_fetched_at', 'is_active',
-      'discovery_cache', 'discovery_fetched_at'],
-    secret: ['auth_token'],
+  tile_types: {
+    omit: ['id', 'created_at', 'updated_at', 'image', 'render_mode', 'sprite', 'sync_uuid', 'ai_provider_id', 'ai_provider_mode'],
+    secret: [],
   },
+  quests: { omit: ['id', 'created_at', 'sync_uuid'], secret: [] },
 };
 dbTest('plan-1 groups unchanged: liveColumns identical to Plan 1', async (t, pool) => {
   for (const [id, p] of Object.entries(PLAN1)) {
@@ -507,11 +490,8 @@ dbTest('plan-1 groups unchanged: liveColumns identical to Plan 1', async (t, poo
     assert.ok(expected.length > 0, id);
     assert.deepStrictEqual(await liveColumns(pool, tableSpecs(getGroup(id))[0]), expected, id);
   }
-  assert.strictEqual(soleSpec(getGroup('ai_providers')).secretNeededIf, 'auth_header_name');
   assert.deepStrictEqual(tableSpecs(getGroup('tile_types'))[0].naturalKey, ['name']);
-  assert.ok((await liveColumns(pool, tableSpecs(getGroup('tile_types'))[0])).some((c) => c.name === 'ai_provider_id'));
   assert.deepStrictEqual(soleSpec(getGroup('quests')).naturalKey, ['key']);
-  assert.deepStrictEqual(soleSpec(getGroup('ai_providers')).naturalKey, ['name']);
 });
 
 dbTest('liveColumns is sorted and carries information_schema data_type', async (t, pool) => {
@@ -522,17 +502,14 @@ dbTest('liveColumns is sorted and carries information_schema data_type', async (
   assert.strictEqual(cols.find((c) => c.name === 'speed').dataType, 'real');
 });
 
-dbTest('ai_providers liveColumns never includes auth_token', async (t, pool) => {
+dbTest('ai_providers liveColumns never includes auth_token', withSecretGroup(async (t, pool) => {
   const names = (await liveColumns(pool, soleSpec(getGroup('ai_providers')))).map((c) => c.name);
   assert.ok(!names.includes('auth_token'));
   assert.ok(names.includes('base_url'));
-});
+}));
 
-// Per-PC choices and art travel separately (final review rulings).
-dbTest('per-PC and art columns are omitted, with their reason', async (t, pool) => {
-  const ai = soleSpec(getGroup('ai_providers'));
-  assert.ok(!(await liveColumns(pool, ai)).some((c) => c.name === 'is_active'));
-  assert.strictEqual(ai.omit.is_active, 'per-PC choice: which box this PC can reach');
+// Art travels separately (final review rulings).
+dbTest('art columns are omitted, with their reason', async (t, pool) => {
   const tt = tableSpecs(getGroup('tile_types'))[0];
   const ttNames = (await liveColumns(pool, tt)).map((c) => c.name);
   for (const c of ['render_mode', 'sprite']) {

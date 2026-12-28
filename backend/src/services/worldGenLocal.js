@@ -25,7 +25,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { planRegion, report, toJson, title } = require('./worldGen/worldGen.js');
 const { dumpsPy } = require('./worldGen/pyCompat.js');
-const { WorldGenError } = require('./worldGenService.js');
 const { validateMapSpec } = require('../../seeds/mapSpec.js');
 const { matchOwner } = require('./artSeed.js');
 // The Maps group's manifest lives in syncDir() (SEED_SYNC_DIR, read at call time).
@@ -33,6 +32,18 @@ const { syncDir } = require('./seedSync/exportGroup.js');
 
 const LOCAL_AUTHOR = 'rules (local fallback)';
 const REGION_NAME_RE = /^[a-z0-9][a-z0-9-]{0,58}[a-z0-9]$/;
+
+// `message` is written for a person; the route sends it with `status`.
+class WorldGenError extends Error {
+  constructor(code, message, { status = 502, detail = null } = {}) {
+    super(message);
+    this.name = 'WorldGenError';
+    this.code = code;
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
 // biome_plan too: the local route never forwards a client plan to planRegion
 // (the rules descent is the plan), so saying it was used would be a lie.
 const IGNORED_FIELDS = ['theme', 'author', 'sfx_engine', 'biome_plan'];

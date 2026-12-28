@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Pool } = require('pg');
-const { withAdvisoryLock, AUDIO_CLIPS_LOCK_KEY, AI_PROVIDERS_LOCK_KEY } = require('./helpers/advisoryLock.js');
+const { withAdvisoryLock, AUDIO_CLIPS_LOCK_KEY } = require('./helpers/advisoryLock.js');
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'no TEST_DATABASE_URL -- refusing to write to a real database' : false;
@@ -14,56 +14,14 @@ test('audio catalog schema', { skip }, async (t) => {
   // AUDIO_CLIPS_LOCK_KEY: see advisoryLock.js -- delete-unbound deletes every
   // unbound clip in the database, so clip-creating bodies are serialized with it.
   await withAdvisoryLock(pool, AUDIO_CLIPS_LOCK_KEY, async () => {
-    const providers = [];
     const clips = [];
     t.after(async () => {
       try {
         if (clips.length) await pool.query('DELETE FROM audio_clips WHERE id = ANY($1)', [clips]);
-        if (providers.length) await pool.query('DELETE FROM ai_providers WHERE id = ANY($1)', [providers]);
         await pool.query("DELETE FROM audio_misses WHERE subject_key LIKE 'schema-test-%'");
       } finally { await pool.end(); }
     });
     const tag = `${process.pid}-${Date.now()}`;
-    const insertProvider = async (name, modality) => {
-      const r = await pool.query(
-        `INSERT INTO ai_providers (name, base_url, request_template, modality)
-         VALUES ($1, 'http://127.0.0.1:9/', '{}'::jsonb, $2) RETURNING id`, [name, modality]);
-      providers.push(r.rows[0].id);
-      return r.rows[0].id;
-    };
-
-    await t.test('existing rows default to image, bad modality rejected', async () => {
-      const id = await insertProvider(`schema-img-${tag}`, 'image');
-      const r = await pool.query('SELECT modality FROM ai_providers WHERE id = $1', [id]);
-      assert.equal(r.rows[0].modality, 'image');
-      await assert.rejects(insertProvider(`schema-bad-${tag}`, 'video'), /check constraint/i);
-    });
-
-    await t.test('one active per modality, not one active overall', async () => {
-      // Clear only OUR rows' activity; never touch rows this test did not make.
-      const img = await insertProvider(`schema-a-img-${tag}`, 'image');
-      const aud = await insertProvider(`schema-a-aud-${tag}`, 'audio');
-      const aud2 = await insertProvider(`schema-a-aud2-${tag}`, 'audio');
-      // AI_PROVIDERS_LOCK_KEY (see advisoryLock.js): the transaction below
-      // deactivates EVERY active provider, so a peer test activating its own
-      // provider mid-way makes the unique-index assertion fire on the wrong
-      // statement (seen in a parallel run of the audio files).
-      await withAdvisoryLock(pool, AI_PROVIDERS_LOCK_KEY, async () => {
-        const client = await pool.connect();
-        try {
-          await client.query('BEGIN');
-          await client.query('UPDATE ai_providers SET is_active = false WHERE is_active');
-          await client.query('UPDATE ai_providers SET is_active = true WHERE id = ANY($1)', [[img, aud]]);
-          await assert.rejects(
-            client.query('UPDATE ai_providers SET is_active = true WHERE id = $1', [aud2]),
-            /duplicate key/i,
-          );
-        } finally {
-          await client.query('ROLLBACK');
-          client.release();
-        }
-      });
-    });
 
     await t.test('clips: kind check, bindings unique + cascade', async () => {
       const c = await pool.query(

@@ -1,32 +1,15 @@
-// The Sprite tab's prompt lane: which prompt a sprite subject is drawn from,
-// and the Sprite tab's own edits to it (regenerate, save, revert).
-//
-// Stored in art_prompt_descriptions beside the art console's descriptions.
-// Rows the Sprite tab writes carry origin = 'sprite'.
-//
-// THE RULE THAT MUST HOLD (controller ruling): a creature or hero appearance
-// keeps today's sprite prompt (its template) until it is opted in from the
-// Sprite tab, i.e. until it has EVER had an origin = 'sprite' version (recorded
-// in sprite_prompt_optins by every Sprite-tab write). Once
-// opted in it follows its ACTIVE description whichever tool wrote it. The art
-// console has already described creatures for their static art; without the
-// opt-in those descriptions would silently change every creature's sprite.
-// Effects (vfx/aura/buff) are written only from the Sprite tab, so any active
-// description counts.
-//
-// Revert (owner ruling) deactivates the active description WHATEVER wrote it,
-// so the sprite lane is back on the template. The subject stays opted in (its
-// sprite_prompt_optins row is never removed), so a later description is followed.
+// The prompts effects are drawn from: an effect's active description, else its colour-word
+// default; and the edits the Sprites tab makes to them (regenerate, save, revert). Stored in
+// art_prompt_descriptions with origin = 'sprite'. Creatures, heroes and props are described
+// from the Art tab.
 'use strict';
 
 const desc = require('./artPromptDescriptions.js');
-const catalogSubjects = require('./catalogSubjects.js');
 const effectKinds = require('./effectKinds.js');
 const effectCatalog = require('./effectCatalog.js');
 const subjectDescriber = require('./subjectDescriber.js');
 
-const PROMPT_KINDS = ['entity', 'character_appearance', 'vfx', 'aura', 'buff', 'status'];
-const isEffect = (kind) => effectKinds.kindOf(kind) != null;
+const PROMPT_KINDS = Object.keys(effectKinds.EFFECT_KINDS);
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -45,58 +28,23 @@ const effectSubject = (kind, fx) => ({
   row: { type: fx.kind },
 });
 
-// Every describer subject of a kind in this DB, keyed by subject key: one
-// registry load (or one effect query) for a whole batch prompt phase.
-// Entity / appearance: the art console's own list items (same basePrompt).
-// Effect: every effect-list subject of the kind (vfx / aura rows, visual buffs), coloured
-// from its row.
-async function describerSubjects(db, kind) {
-  assertKind(kind);
-  if (isEffect(kind)) {
-    const list = await effectCatalog.loadEffectCatalog(db);
-    return new Map(list.filter((fx) => fx.subject_kind === kind).map((fx) => [fx.name, effectSubject(kind, fx)]));
-  }
-  const list = await catalogSubjects.registryFor(kind).list(db);
-  return new Map(list.map((s) => [s.key, s]));
-}
-
-// One subject, or null when it is not in this DB. Same shape as
-// describerSubjects gives.
+// One effect as the text model needs it, or null when it is not in this DB.
 async function describerSubject(db, kind, key) {
   assertKind(kind);
-  if (isEffect(kind)) {
-    const fx = await effectCatalog.findEffectSubject(db, kind, key);
-    return fx ? effectSubject(kind, fx) : null;
-  }
-  return (await describerSubjects(db, kind)).get(key) || null;
+  const fx = await effectCatalog.findEffectSubject(db, kind, key);
+  return fx ? effectSubject(kind, fx) : null;
 }
 
-// Subjects of a kind opted in from the Sprite tab (sprite_prompt_optins: one
-// row per subject that has ever had a Sprite-tab version; it travels with seed
-// sync, unlike the inactive versions that used to prove it).
-async function optedIn(db, kind) {
-  const { rows } = await db.query(
-    'SELECT subject_key FROM sprite_prompt_optins WHERE subject_kind = $1',
-    [kind],
-  );
-  return new Set(rows.map((r) => r.subject_key));
-}
-
-// The sprite prompt for every key in `templates` (key -> template prompt).
+// The prompt for every key in `templates` (key -> default prompt).
 async function spritePromptsFor(db, kind, templates) {
   assertKind(kind);
-  const [active, opted] = await Promise.all([
-    desc.listActive(db, kind),
-    isEffect(kind) ? null : optedIn(db, kind),
-  ]);
+  const active = await desc.listActive(db, kind);
   const out = new Map();
   for (const [key, template] of templates) {
     const a = active.get(key);
-    if (a && (!opted || opted.has(key))) {
-      out.set(key, { prompt: a.text, source: 'description', descriptionId: a.id, origin: a.origin ?? null });
-    } else {
-      out.set(key, { prompt: template, source: 'template', descriptionId: null, origin: null });
-    }
+    out.set(key, a
+      ? { prompt: a.text, source: 'description', descriptionId: a.id, origin: a.origin ?? null }
+      : { prompt: template, source: 'template', descriptionId: null, origin: null });
   }
   return out;
 }
@@ -109,8 +57,8 @@ async function subjectOr404(db, kind, key) {
 }
 
 // Ask the text model for a new prompt. Describer errors (busy included)
-// propagate unchanged so the caller can wait and retry. A batch passes the
-// `subject` it already loaded with describerSubjects.
+// propagate unchanged so the caller can say so. A caller that already has the
+// `subject` passes it.
 // `timeoutMs` (the Sprite tab's per-row button) bounds the text-model call: on
 // expiry it fails as busy and nothing is written, even if the model answers later.
 async function regeneratePrompt(db, kind, key, { describer = subjectDescriber, subject: given = null, timeoutMs = null } = {}) {
@@ -156,16 +104,7 @@ async function revertPrompt(db, kind, key) {
   return { cleared: await desc.clear(db, kind, key) };
 }
 
-// A sprite_sheets row's prompt subject. optionsForAppearance already sets
-// `creature` to `Class:variant` for appearance rows.
-function promptSubjectOf(spriteRow) {
-  return {
-    kind: spriteRow.appearance_variant == null ? 'entity' : 'character_appearance',
-    key: spriteRow.creature,
-  };
-}
-
 module.exports = {
-  PROMPT_KINDS, describerSubject, describerSubjects, spritePromptsFor, regeneratePrompt, savePrompt,
-  revertPrompt, promptSubjectOf,
+  PROMPT_KINDS, describerSubject, spritePromptsFor, regeneratePrompt, savePrompt,
+  revertPrompt,
 };

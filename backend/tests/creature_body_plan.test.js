@@ -2,9 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  classify, parseAnswer, actionsForBody, BODY_PLANS, NON_HUMANOID, CLASSIFY_CHUNK, catalogActionsForBody, sameBody,
-} = require('../src/services/creatureBodyPlan.js');
+const { BODY_PLANS, CLASSIFY_CHUNK, classify, parseAnswer } = require('../src/services/creatureBodyPlan.js');
 
 const WOLF = { id: 1, name: 'Grey Wolf', prompt: 'a wolf' };
 const ORC = { id: 2, name: 'Orc', prompt: 'an orc' };
@@ -51,33 +49,8 @@ test('classify sends every creature and surfaces a busy provider', async () => {
   );
 });
 
-test('a four-legged body drops the actions that need hands', () => {
-  assert.deepEqual(actionsForBody(['idle', 'cast', 'walk', 'use'], 'quadruped'), ['idle', 'walk']);
-  assert.deepEqual(actionsForBody(['cast'], 'quadruped'), ['idle']);
-  assert.deepEqual(actionsForBody(['cast'], 'humanoid'), ['cast']);
-  assert.deepEqual(actionsForBody(['cast'], null), ['cast']);
-});
-
 test('blob and multileg are body values beside the old ones', () => {
   assert.deepEqual(BODY_PLANS, ['humanoid', 'quadruped', 'other', 'blob', 'multileg']);
-  assert.deepEqual(NON_HUMANOID, ['quadruped', 'blob', 'multileg']);
-});
-
-test('catalogActionsForBody keeps actions whose catalog lists the body', () => {
-  const cat = [{ id: 'idle', body_plans: ['humanoid', 'quadruped', 'blob'] }, { id: 'walk', body_plans: ['humanoid', 'quadruped'] }, { id: 'use' }];
-  assert.deepEqual(catalogActionsForBody(['idle', 'walk', 'use'], 'blob', cat), ['idle']);
-  assert.deepEqual(catalogActionsForBody(['idle', 'walk', 'use'], null, cat), ['idle', 'walk', 'use']);
-  assert.deepEqual(catalogActionsForBody(['use'], 'quadruped', cat), []);
-  assert.deepEqual(catalogActionsForBody(['idle'], 'multileg', cat), []);
-  assert.deepEqual(catalogActionsForBody(['walk', 'idle'], 'humanoid', cat), ['walk', 'idle']);
-});
-
-test('sameBody treats no echo, null and humanoid as one body', () => {
-  assert.equal(sameBody(undefined, 'humanoid'), true);
-  assert.equal(sameBody(null, undefined), true);
-  assert.equal(sameBody('quadruped', 'humanoid'), false);
-  assert.equal(sameBody('quadruped', undefined), false);
-  assert.equal(sameBody('blob', 'blob'), true);
 });
 
 test('the prompt names blob and multileg bodies, and other no longer claims slimes or spiders', async () => {

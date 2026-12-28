@@ -75,50 +75,16 @@
 // declared { ..., deferred: true }: a FORWARD ref inside the group, written
 // NULL first and resolved by apply's second pass once its target table is
 // written (world_point_kinds.default_entity_type_id); across groups an
-// FK only points at a group that seeds earlier (ai_provider_templates and
-// ai_providers come first: tile and entity types pin a provider by uuid).
+// FK only points at a group that seeds earlier.
 const LOCAL = { id: 'local', created_at: 'local', updated_at: 'local', sync_uuid: 'identity' };
 const ART = 'art group (plan 3)';
+const RETIRED = 'retired with the AI providers';
 // File base name of a character appearance (image and sprite): the class's
 // entity name and the variant, e.g. 'Archer:1'. The exported row holds the
 // entity's sync_uuid; ctx.refKey turns it into the name (assets.nameContext).
 const appearanceName = (r, ctx) => `${ctx.refKey('entity_type_id', r.entity_type_id)}:${r.variant}`;
 
 const GROUPS = [
-  {
-    id: 'ai_provider_templates',
-    label: 'AI Provider Templates',
-    tables: [{
-      table: 'ai_provider_templates',
-      naturalKey: ['name'],
-      omit: { ...LOCAL },
-      secretColumns: [],
-      refs: {},
-    }],
-  },
-  {
-    id: 'ai_providers',
-    label: 'AI Providers',
-    tables: [{
-      table: 'ai_providers',
-      naturalKey: ['name'],
-      omit: {
-        id: 'local',
-        created_at: 'local',
-        updated_at: 'local',
-        sync_uuid: 'identity',
-        models_cache: 'machine cache',
-        models_fetched_at: 'machine cache',
-        discovery_cache: 'machine cache',
-        discovery_fetched_at: 'machine cache',
-        is_active: 'per-PC choice: which box this PC can reach',
-      },
-      secretColumns: ['auth_token'],
-      // auth_token is only needed when the provider sends an auth header.
-      secretNeededIf: 'auth_header_name',
-      refs: {},
-    }],
-  },
   {
     id: 'tile_types',
     label: 'Tile Types',
@@ -132,10 +98,12 @@ const GROUPS = [
         image: 'art group (plan 3)',
         render_mode: 'art group (plan 3)',
         sprite: 'art group (plan 3)',
+        ai_provider_id: RETIRED,
+        ai_provider_mode: RETIRED,
         sync_uuid: 'identity',
       },
       secretColumns: [],
-      refs: { ai_provider_id: { table: 'ai_providers', by: 'uuid' } },
+      refs: {},
     }],
   },
   {
@@ -327,7 +295,8 @@ const GROUPS = [
           display_height: ART,
           prompt: ART,
           idle_fx: ART,
-          ai_provider_mode: 'per-PC',
+          ai_provider_id: RETIRED,
+          ai_provider_mode: RETIRED,
           // The body describes the concept art, so it travels with the art group.
           body_plan: ART,
           body_plan_source: ART,
@@ -335,7 +304,6 @@ const GROUPS = [
         secretColumns: [],
         refs: {
           behavior_id: { table: 'creature_behaviors', by: 'uuid' },
-          ai_provider_id: { table: 'ai_providers', by: 'uuid' },
           element: { table: 'elements', by: 'key', keyCol: 'name' },
           point_kind: { table: 'world_point_kinds', by: 'key', keyCol: 'kind' },
         },
@@ -453,9 +421,9 @@ const GROUPS = [
       {
         table: 'catalog_art',
         naturalKey: ['subject_kind', 'subject_key'],
-        omit: { created_at: 'local', updated_at: 'local', sync_uuid: 'identity' },
+        omit: { created_at: 'local', updated_at: 'local', sync_uuid: 'identity', provider_id: RETIRED },
         secretColumns: [],
-        refs: { provider_id: { table: 'ai_providers', by: 'uuid' } },
+        refs: {},
         assets: {
           image: {
             type: 'image',
@@ -645,9 +613,9 @@ const GROUPS = [
         naturalKey: ['sync_uuid'],
         rowFilter: 'EXISTS (SELECT 1 FROM audio_bindings b WHERE b.clip_id = audio_clips.id)',
         // sync_uuid is read for the key like every row's, never as a column.
-        omit: { id: 'local', created_at: 'local', sync_uuid: 'identity' },
+        omit: { id: 'local', created_at: 'local', sync_uuid: 'identity', provider_id: RETIRED },
         secretColumns: [],
-        refs: { provider_id: { table: 'ai_providers', by: 'uuid' } },
+        refs: {},
         assets: { storage_key: { type: 'audio', dir: (r) => `audio/${r.kind}` } },
       },
       {

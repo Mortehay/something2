@@ -3,15 +3,12 @@ import styled from 'styled-components';
 import { useTileTypes, useCreateTileType, useUpdateTileType, useDeleteTileType, useEntityTypes } from './useMaps.js';
 import { HiOutlineTrash, HiOutlinePencil, HiOutlinePlus, HiOutlineXMark } from "react-icons/hi2";
 import toast from 'react-hot-toast';
-import { useGenerateTileJob, useTileJob, useApproveTileImage, useApproveTileSprite, assetUrl } from './useTileSprites.js';
-import { useSpriteCapability } from './useSprites.js';
+import { useGenerateTileJob, useTileJob, useApproveTileImage, assetUrl } from './useTileSprites.js';
 import { useBiomes } from './useBiomes.js';
-import { ProviderPinField, pinToSelectValue, selectValueToPin } from './ProviderPinField.jsx';
 import { validateTileType } from './catalogValidation.js';
 import { entityTypesReferencingTile } from './catalogReferences.js';
-import { withOptionalBiome, withOptionalProvider } from './generationJobPayload.js';
+import { withOptionalBiome } from './generationJobPayload.js';
 import ForgeStyleNote from './ForgeStyleNote.jsx';
-import { ProviderChoice, ProviderAnimationNote } from './ProviderChoice.jsx';
 import BulkRegenerateButton from './BulkRegenerateButton.jsx';
 import AdminLoading from './AdminLoading.jsx';
 
@@ -300,45 +297,23 @@ const SecondaryButton = styled.button`
 `;
 
 function TileSpritePanel({ tile, biome, onBiomeChange }) {
-  const [mode, setMode] = useState(null);     // 'image' | 'animated' while a job runs
   const [jobId, setJobId] = useState(null);
-  // '' = follow the active provider; 'local' = pin to sprite-gen; '<id>' = pin
-  // to that provider. See generationJobPayload.withOptionalProvider.
-  //
-  // Seeded from the tile's SAVED pin rather than always ''. This selector is a
-  // one-job override and Save Changes does not write it -- but two dropdowns a
-  // few rows apart, one of which persists and one of which silently does not,
-  // reads as a bug every time. Starting it on whatever the tile is actually
-  // pinned to makes the two agree on open, so changing it is visibly a
-  // deviation from the saved choice instead of a setting that "didn't save".
-  const [provider, setProvider] = useState(
-    () => pinToSelectValue(tile.ai_provider_mode, tile.ai_provider_id),
-  );
-  const { data: capability } = useSpriteCapability();
   const { biomes, isLoadingBiomes } = useBiomes();
   const generate = useGenerateTileJob();
   const { data: job } = useTileJob(jobId);
   const approveImage = useApproveTileImage();
-  const approveSprite = useApproveTileSprite();
 
-  const start = (which) => {
-    setMode(which);
+  const start = () => {
     setJobId(null);
     generate.mutate(
-      withOptionalProvider(
-        withOptionalBiome(
-          { tile_type: tile.name, base_prompt: tile.prompt || tile.name, frames: which === 'animated' ? 4 : 1 },
-          biome,
-        ),
-        which === 'animated' ? provider : '',
-      ),
+      withOptionalBiome({ tile_type: tile.name, base_prompt: tile.prompt || tile.name }, biome),
       { onSuccess: (data) => setJobId(data.job_id) }
     );
   };
 
   const status = job?.status;
   const result = job?.result;
-  const previewKey = mode === 'animated' ? result?.atlas_key : result?.image_key;
+  const previewKey = result?.image_key;
   // SOMET-235: asset keys are now job-id-scoped (e.g. sprites/tiles/grass/<job_id>/static.png),
   // so previewKey is already unique per generation and the browser can't be
   // serving a stale cached texture under it. The `?v=` here is now
@@ -351,19 +326,14 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
 
   const approve = () => {
     if (!result) return;
-    if (mode === 'animated') {
-      approveSprite.mutate({ tileId: tile.id, atlas_key: result.atlas_key, manifest_key: result.manifest_key, frames: result.frames, job_id: jobId });
-    } else {
-      approveImage.mutate({ tileId: tile.id, image_key: result.image_key, job_id: jobId });
-    }
+    approveImage.mutate({ tileId: tile.id, image_key: result.image_key, job_id: jobId });
   };
 
   return (
     <FormGroup>
-      <label>AI Texture / Animation</label>
+      <label>AI Texture</label>
       <div style={{ fontSize: '1rem', opacity: 0.7, marginBottom: '0.5rem' }}>
-        {capability ? `Backend tier: ${capability.tier} (${capability.recommended_backend})` : 'Sprite service…'}
-        {' · '}render mode: {tile.render_mode || 'color'}
+        render mode: {tile.render_mode || 'color'}
       </div>
       <div style={{ marginBottom: '0.75rem' }}>
         <label style={{ display: 'block', fontSize: '1.1rem', color: 'var(--s2-accent)', marginBottom: '0.25rem' }}>
@@ -383,11 +353,8 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
         </div>
       </div>
       <ForgeStyleNote />
-      <ProviderChoice value={provider} onChange={setProvider} />
-      <ProviderAnimationNote provider={provider} />
       <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <SecondaryButton type="button" onClick={() => start('image')} disabled={generate.isPending}>Generate texture</SecondaryButton>
-        <SecondaryButton type="button" onClick={() => start('animated')} disabled={generate.isPending}>Generate animation</SecondaryButton>
+        <SecondaryButton type="button" onClick={start} disabled={generate.isPending}>Generate texture</SecondaryButton>
       </div>
       {savedUrl && status !== 'done' && (
         <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -403,8 +370,8 @@ function TileSpritePanel({ tile, biome, onBiomeChange }) {
           {status === 'done' && result && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginTop: '0.5rem' }}>
               {previewUrl && <img src={previewUrl} alt="preview" style={{ width: 64, height: 64, imageRendering: 'pixelated', background: 'var(--s2-bg)', borderRadius: 6 }} />}
-              <MainButton type="button" onClick={approve} disabled={approveImage.isPending || approveSprite.isPending}>
-                Approve {mode === 'animated' ? 'animation' : 'texture'}
+              <MainButton type="button" onClick={approve} disabled={approveImage.isPending}>
+                Approve texture
               </MainButton>
             </div>
           )}
@@ -453,9 +420,6 @@ function TileTypesAdmin() {
         // longer writes the column at all.
         prompt: editingTile.prompt || '',
         valid_neighbors: editingTile.valid_neighbors || [],
-        // SOMET-342: the stored pin as one <select> value; split back into
-        // ai_provider_mode/ai_provider_id on submit.
-        provider_pin: pinToSelectValue(editingTile.ai_provider_mode, editingTile.ai_provider_id),
         // The biome art context the texture was generated with. Lives in the
         // generation panel below but is saved by THIS form, so it is held here
         // and passed down rather than kept as panel-local state.
@@ -471,7 +435,6 @@ function TileTypesAdmin() {
         place_order: 0,
         prompt: '',
         valid_neighbors: [],
-        provider_pin: '',
         art_biome: ''
       });
     }
@@ -498,17 +461,12 @@ function TileTypesAdmin() {
       return;
     }
 
-    // SOMET-342: provider_pin is form-only; the API takes the two columns.
-    // Sent on every save including '', which is how a type gets unpinned.
-    const { provider_pin, ...rest } = formData;
-    const body = { ...rest, ...selectValueToPin(provider_pin) };
-
     if (editingTile) {
-      updateMutation.mutate({ id: editingTile.id, ...body }, {
+      updateMutation.mutate({ id: editingTile.id, ...formData }, {
         onSuccess: () => setIsModalOpen(false)
       });
     } else {
-      createMutation.mutate(body, {
+      createMutation.mutate(formData, {
         onSuccess: () => setIsModalOpen(false)
       });
     }
@@ -648,7 +606,7 @@ function TileTypesAdmin() {
 
               {/* Keyed by id so switching tiles remounts the panel: without it
                   React reuses the instance and the next tile inherits this
-                  one's provider choice, biome and in-flight job id. */}
+                  one's biome and in-flight job id. */}
               {editingTile && (
                 <TileSpritePanel
                   key={editingTile.id}
@@ -704,13 +662,6 @@ function TileTypesAdmin() {
                   />
                 </FormGroup>
               </div>
-
-              <FormGroup>
-                <ProviderPinField
-                  value={formData.provider_pin ?? ''}
-                  onChange={(v) => setFormData({ ...formData, provider_pin: v })}
-                />
-              </FormGroup>
 
               <FormGroup>
                 <label>Valid Neighbors</label>

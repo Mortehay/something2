@@ -303,3 +303,20 @@ needDb('routes: admins only, checked input, exactly the clicked version is revie
   ctx.forge.down = true;
   assert.equal((await as(admin, 'get', `/s/${id}`)).status, 502);
 });
+
+needDb('body shapes: a person decides, and the text model never replaces their choice', async () => {
+  const [a, b, c] = [await creature(), await creature(), await creature()];
+  const asked = [];
+  const { sprites } = setup({ classify: async (_db, rows) => { asked.push(...rows.map((r) => r.id)); return new Map([[b.id, 'blob']]); } });
+  const app = express().use(express.json()).use('/s', forgeSpriteRoutes(sprites, requireAdmin(pool)));
+  const post = (who, path, body) => request(app).post(path).set('Authorization', who.auth).send(body);
+  assert.equal((await post(player, '/s/body', { entity_ids: [a.id], body_plan: 'blob' })).status, 403);
+  assert.equal((await post(player, '/s/body/detect', { entity_ids: [a.id] })).status, 403);
+  assert.equal((await post(admin, '/s/body', { entity_ids: [a.id], body_plan: 'horse' })).status, 400);
+  assert.deepEqual((await post(admin, '/s/body', { entity_ids: [a.id], body_plan: 'quadruped' })).body, { updated: 1 });
+  const found = (await post(admin, '/s/body/detect', { entity_ids: [a.id, b.id, c.id] })).body;
+  assert.deepEqual(asked.sort(), [b.id, c.id].sort());
+  assert.deepEqual(found, { detected: { [b.id]: 'blob' }, undecided: [c.id] });
+  const { rows } = await pool.query('SELECT body_plan FROM entity_types WHERE id = ANY($1::int[]) ORDER BY id', [[a.id, b.id, c.id]]);
+  assert.deepEqual(rows.map((r) => r.body_plan), ['quadruped', 'blob', null]);
+});

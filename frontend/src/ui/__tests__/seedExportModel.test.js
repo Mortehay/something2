@@ -292,7 +292,6 @@ describe('multi-table helpers (SOMET-639)', () => {
     expect(tableLabel('creature_drops')).toBe('Drops');
     expect(tableLabel('class_loadouts')).toBe('Class loadouts');
     expect(tableLabel('passive_edges')).toBe('Edges');
-    expect(tableLabel('ai_providers')).toBe('AI providers');
     expect(tableLabel('mystery_table')).toBe('mystery_table');
   });
   it('warningText covers all four codes', () => {
@@ -386,10 +385,6 @@ describe('jobProgressText', () => {
       .toBe('Failed: regenerate or clear these images first');
     expect(jobProgressText(job({ status: 'ok' }), 'Art')).toBe('Exported');
     expect(jobProgressText(job({ status: 'ok', action: 'seed' }), 'Art')).toBe('Seeded');
-    expect(jobProgressText(job({ status: 'ok', result: { boxNote: 'GPU box notes: 2 problems on a\nGPU box notes: 1 problem on b' } }), 'Maps'))
-      .toBe('Exported — GPU box notes: 2 problems on a; GPU box notes: 1 problem on b');
-    expect(jobProgressText(job({ status: 'ok', result: { rowCount: 1 } }), 'Maps')).toBe('Exported');
-    expect(jobProgressText(job({ status: 'ok', action: 'seed', result: { boxNote: 'x' } }), 'Maps')).toBe('Seeded');
     expect(jobProgressText(job({ cancelRequested: true, phase: 'download', done: 1, total: 9 }), 'Art')).toBe('Cancelling…');
     expect(jobProgressText(null)).toBe('');
   });
@@ -524,22 +519,6 @@ describe('large previews', () => {
     expect(limitSections(secs, 4)).toEqual([{ table: 'a', rows: [1, 2, 3] }, { table: 'b', rows: [4] }]);
     expect(limitSections(secs, 2)).toEqual([{ table: 'a', rows: [1, 2] }]);
     expect(BUSY_TEXT).toBe('Another export or seed is running');
-  });
-});
-
-// SOMET-641: the GPU box note under the Maps row.
-import { groupNoteLines } from '../../games/something2/seedExportModel.js';
-
-describe('groupNoteLines / box phase', () => {
-  it('splits the note into one line per spec; none without a note', () => {
-    expect(groupNoteLines({ note: 'GPU box not updated: a: x\nGPU box not updated: b: y\n+1 more' })).toEqual([
-      'GPU box not updated: a: x', 'GPU box not updated: b: y', '+1 more']);
-    expect(groupNoteLines({})).toEqual([]);
-    expect(groupNoteLines(null)).toEqual([]);
-  });
-  it('the box phase reads as updating the GPU box', () => {
-    const job = { id: 1, groupId: 'maps', action: 'export', phase: 'box', done: 1, total: 2, status: 'running' };
-    expect(jobProgressText(job, 'Maps')).toBe('Updating GPU box for maps 1 / 2');
   });
 });
 

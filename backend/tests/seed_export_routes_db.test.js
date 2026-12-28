@@ -8,14 +8,14 @@ const express = require('express');
 const request = require('supertest');
 const { Pool } = require('pg');
 const { signToken } = require('../src/auth/tokens.js');
-const { withSeedSyncLock, cleanupSx, makeTempSyncDir } = require('./helpers/seedSyncTest.js');
+const { withSeedSyncLock, cleanupSx, makeTempSyncDir, withSecretGroup } = require('./helpers/seedSyncTest.js');
 const { exportGroup, fileFor } = require('../src/services/seedSync/exportGroup.js');
 const seedExportRoutes = require('../src/api/seedExportRoutes.js');
 const jobs = require('../src/services/seedSync/jobs.js');
 
 // Registry (seed) order, global constraints.
 const ALL_GROUPS = [
-  'ai_provider_templates', 'ai_providers', 'tile_types', 'items', 'attack_effects', 'aura_effects', 'buff_visuals', 'status_visuals',
+  'tile_types', 'items', 'attack_effects', 'aura_effects', 'buff_visuals', 'status_visuals',
   'creature_behaviors', 'entities',
   'biomes', 'skill_tree', 'progression', 'maps', 'quests', 'art', 'audio',
 ];
@@ -290,7 +290,7 @@ dbTest('POST seed with undecided rows -> 409 undecided', async ({ pool, admin })
   assert.strictEqual(q.rows[0].title, 'sx t');
 });
 
-dbTest('no route response contains the provider auth_token', async ({ pool, admin }) => {
+dbTest('no route response contains the provider auth_token', withSecretGroup(async ({ pool, admin }) => {
   await pool.query(
     "INSERT INTO ai_providers (name, base_url, request_template, auth_token) VALUES ('sx_p', 'http://x', '{}', 'sx-secret')");
   const app = appFor(pool);
@@ -318,7 +318,7 @@ dbTest('no route response contains the provider auth_token', async ({ pool, admi
   assert.ok(bodies.length >= 11);
   for (const b of bodies) assert.ok(!b.includes('sx-secret'), b.slice(0, 200));
   assert.ok(!fs.readFileSync(fileFor('ai_providers'), 'utf8').includes('sx-secret'));
-});
+}));
 
 dbTest('restart required after seed; POST /restart writes the trigger', async ({ pool, admin, trigger }) => {
   const started = new Date(Date.now() - 1000);
@@ -532,44 +532,6 @@ test("sendError: the engine's lock-timeout busy keeps its message and code; the 
   const job = { id: 7, status: 'running' };
   const r = seedExportRoutes.sendError(res(), new SyncRefused('busy', 'another export or seed is running', { job }));
   assert.deepStrictEqual([r.code, r.body], [409, { error: 'busy', job }]);
-});
-
-// SOMET-641 final review I1: the Maps group's GPU-box note (computeStatus
-// `note`) must reach the tab through GET /groups, not stop at diffGroup.
-dbTest('GET /groups forwards the maps box note', async ({ pool, admin, dir }) => {
-  const spec = {
-    name: 'sx-routes-note',
-    worlds: [{
-      key: 'a', name: 'sx_routes_note_a', grid: [0, 0], seed: 742001, width: 64, height: 64, chunk_size: 64,
-      biomes: ['Deep Forest'], biome_cell: 32, allowed_creature_types: [], is_entry: true,
-      entry_spawn: { x: 3200, y: 3200 },
-    }],
-    links: [],
-  };
-  const { canonicalSpecJson } = require('../src/services/mapSpecExport.js');
-  const { specHash } = require('../src/services/seedSync/mapSpecState.js');
-  fs.mkdirSync(path.join(dir, 'maps'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'maps', `${spec.name}.map.json`), canonicalSpecJson(spec));
-  fs.writeFileSync(path.join(dir, 'maps.json'), JSON.stringify({
-    header: { group: 'maps', exported_at: '2026-10-19T00:00:00.000Z', exported_by: 'sx', schema_version: '', spec_count: 1 },
-    specs: [{ name: spec.name, sha256: specHash(spec) }],
-    entry_world: 'sx_routes_note_a',
-  }));
-  const app = appFor(pool);
-  const h = { Authorization: admin.auth };
-  try {
-    const clean = (await request(app).get('/api/seed-export/groups').set(h)).body.find((g) => g.id === 'maps');
-    assert.ok(!('note' in clean), 'no box problem: no note key');
-    await pool.query(
-      `INSERT INTO map_spec_state (spec_name, exported_sha256, box_error) VALUES ($1, 'abc', 'service_error: sx boom')`,
-      [spec.name]);
-    const res = await request(app).get('/api/seed-export/groups').set(h);
-    assert.strictEqual(res.status, 200, res.text);
-    const maps = res.body.find((g) => g.id === 'maps');
-    assert.strictEqual(maps.note, 'GPU box not updated: sx-routes-note: service_error: sx boom');
-  } finally {
-    await pool.query("DELETE FROM map_spec_state WHERE spec_name = 'sx-routes-note'");
-  }
 });
 
 dbTest('POST repair fixes a stale row_counts header; a duplicate key is refused and the file left alone', async ({ pool, admin }) => {

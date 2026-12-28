@@ -8,18 +8,10 @@ const tunnelTraffic = require('./services/tunnelTraffic.js');
 const { startTunnelRecorder } = require('./services/tunnelRecorder.js');
 const { applyTrustProxy, clientIpKey } = require('./clientIp');
 const { Pool } = require('pg');
-const fs = require('fs');
 const path = require('path');
 const { loadingSceneFor } = require('./services/loadingScene');
 const { generateChunk, generateChunkDecorations, generateWorldPreview, isBoundedWorld, CREATURE_TILE_PX, generateWorldOverview, overviewOrigin, worldConfig, chunkBiomeGrid } = require('./services/mapService');
 const { fetchLinks, setLink, clearLink } = require('./services/mapLinks');
-const worldGen = require('./services/worldGenService.js');
-const { validateMapSpec } = require('../seeds/mapSpec.js');
-// applyMapSpec is the seeding script's own applier, imported rather than
-// reimplemented so the admin seed route and `make seed-map` cannot drift into
-// applying a spec two different ways. seed-map.js guards its CLI body behind
-// require.main === module, so importing it starts nothing.
-const { applyMapSpec } = require('../scripts/seed-map.js');
 const {
   fetchVillages, createVillage, rederiveVillageGuards, VILLAGE_LIMITS, villageGeometryError,
 } = require('./services/villages');
@@ -31,7 +23,6 @@ const { MAX_WORLD_CREATURES } = require('./services/densityTiers');
 const { loadDecorationDefs } = require('./services/decorationDefs');
 const { ensureStructures } = require('./services/worldStructures');
 const { loadBiomes } = require('./services/biomes');
-const { composeBiomePrompt } = require('./services/biomePrompt');
 const { buildWorldGenConfig } = require('./services/worldGenConfig');
 const { loadTileTypes } = require('./services/tileTypes');
 const webArtServe = require('./services/webArtServe.js');
@@ -228,14 +219,9 @@ const { createQuestsRouter } = require('./routes/questsRoutes.js');
 const { createAchievementsRouter } = require('./routes/achievementsRoutes.js');
 const achievements = require('./services/achievements.js');
 const audioRoutes = require('./api/audioRoutes.js');
-const spriteBatchRoutes = require('./api/spriteBatchRoutes.js');
 const effectSpriteRoutes = require('./api/effectSpriteRoutes.js');
 const spritePromptRoutes = require('./api/spritePromptRoutes.js');
-const { createEffectDispatcher, resumeEffectsOnBoot } = require('./services/effectDispatcher.js');
-const { createDispatcher: createSpriteDispatcher, resumeInterruptedBatch } = require('./services/spriteDispatcher.js');
-const remoteAudioProvider = require('./services/remoteAudioProvider');
-const textProvider = require('./services/textProvider');
-const gpuBoxSprites = require('./services/gpuBoxSprites');
+const { createEffectDispatcher } = require('./services/effectDispatcher.js');
 const { DEFAULTS: GAME_SETTING_DEFAULTS, getSettings, setSetting } = require('./services/gameSettings.js');
 const { ownedCharacter } = require('./services/characters.js');
 const { listVisited } = require('./services/visitedWorlds.js');
@@ -256,11 +242,7 @@ const adminGuard = requireAdmin(guardPool);
 // directly on `app` (the sub-routers build their own).
 const playerGuard = requireAuth(guardPool);
 
-// Job ids returned by sprite-gen's /generate. These three routes proxy an
-// unauthenticated :jobId straight into a sprite-gen path segment (services/
-// spriteGen.js getJob), so a caller who slips in an encoded "../" can escape
-// /jobs/ and reach arbitrary GET endpoints on the internal service (SOMET-182).
-// Reject anything that isn't a bare job id before it ever reaches the proxy.
+// The shape every job id must have before a job route looks it up.
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 // Shared cap for the "name" field on every admin catalog (tile-types,
@@ -302,18 +284,6 @@ function pointKindForeignKeyError(err, pointKind) {
 // problem (SOMET-254, first fixed for /api/creature-behaviors).
 function invalidId(id) {
   return !/^[0-9]+$/.test(String(id));
-}
-
-// A provider_id from a JSON body (SOMET-538). Absent or null means "not
-// chosen"; anything else must be an id the int4 column can hold. Without the
-// range check 99999999999 passed Number.isInteger and answered 500 from the
-// query; without the type check a string or 1.5 was silently dropped and the
-// work went to the active provider instead of being refused.
-const MAX_INT4 = 2147483647;
-function bodyProviderId(value) {
-  if (value === undefined || value === null) return { id: null };
-  if (Number.isInteger(value) && value >= 1 && value <= MAX_INT4) return { id: value };
-  return { error: `provider_id must be a positive integer up to ${MAX_INT4}, or omitted` };
 }
 
 // Upper bound for PUT /api/worlds/:id creature_count (SOMET-188 / F-008).
@@ -408,16 +378,6 @@ function evictOrWarn(worldId) {
     : undefined;
 }
 
-// Sprite-gen HTTP bridge (mutable holder so tests can mock the outbound calls).
-const aiProviders = require('./services/aiProviders');
-const aiProviderTemplates = require('./services/aiProviderTemplates');
-const providerDiscovery = require('./services/providerDiscovery');
-const providerCatalog = require('./services/providerCatalog');
-const providerModelCheck = require('./services/providerModelCheck');
-const remoteImageProvider = require('./services/remoteImageProvider');
-const {
-  resolveGenerationTarget, loadTypeOverride, typeTableForKind,
-} = require('./services/generationTarget');
 const bulkImageRegeneration = require('./services/bulkImageRegeneration');
 const catalogSubjects = require('./services/catalogSubjects.js');
 const { loadGameArtIndex } = require('./services/gameArt.js');
@@ -428,59 +388,17 @@ const artGenerations = require('./services/artGenerations.js');
 const artPromptNotes = require('./services/artPromptNotes.js');
 const artDescriptions = require('./services/artPromptDescriptions.js');
 const subjectDescriber = require('./services/subjectDescriber.js');
-const {
-  pinProvided, providerPinFieldError, providerPinError, providerPinValues, providerPinModalityError,
-} = require('./services/providerPin.js');
 
-// SOMET-328: the three /api/*-jobs/:jobId routes serve jobs from two different
-// engines now. The id prefix says which, so a caller polling a job never has
-// to know or care where it ran.
-//
-// JOB_ID_RE is NOT relaxed for this -- it already permits underscores, so
-// "rmt_<hex>" passes the existing traversal guard unchanged. That guard exists
-// because a sprite-gen job id is interpolated into an internal URL path
-// (SOMET-182), and remote ids never reach that path at all.
+// The job document the Tile and Entity editors poll.
 async function fetchJobDocument(jobId) {
   if (isForgeJobId(jobId)) return forgeImages.document(jobId);
-  if (remoteImageProvider.isRemoteJobId(jobId)) {
-    const job = remoteImageProvider.getJob(jobId);
-    // The remote registry is in memory, so an id it has never heard of is
-    // almost always a job from before a backend restart. Answering with a
-    // failed job document -- rather than null, which the polling UI would
-    // spin on forever -- turns that into a message the admin can act on.
-    return job || {
-      id: jobId,
-      status: 'error',
-      progress: { done: 0, total: 0 },
-      result: null,
-      error: 'unknown remote job; the backend may have restarted since it started',
-    };
-  }
-  return spriteGen.getJob(jobId);
+  return { id: jobId, status: 'error', progress: { done: 0, total: 0 }, result: null, error: 'This job is from an older generator.' };
 }
-let spriteGen = require('./services/spriteGen');
-const __setSpriteGen = (impl) => { spriteGen = impl; };
 const assetStore = require('./services/assetStore');
 const { assetCacheControl } = require('./assetCache');
-// The batch queue runs on the GPU box (active modality='sprite' provider);
-// the single-entity /api/sprite-jobs paths keep using spriteGen.
-const spriteDispatcher = createSpriteDispatcher({
-  db: guardPool,
-  box: require('./services/gpuBoxSprites'),
-  loadProvider: () => aiProviders.loadActiveProviderWithSecret(guardPool, 'sprite'),
-  loadProviderById: (id) => aiProviders.loadSpriteProviderById(guardPool, id),
-  store: assetStore,
-});
+const effectDispatcher = createEffectDispatcher({ db: guardPool, images: () => forgeImages, store: assetStore });
 
-// Effect strips (auras/bolts/impacts/beams) share the sprite provider and asset store.
-const effectDispatcher = createEffectDispatcher({
-  db: guardPool,
-  box: require('./services/gpuBoxSprites'),
-  loadProvider: () => aiProviders.loadActiveProviderWithSecret(guardPool, 'sprite'),
-  store: assetStore,
-});
-
-// DI seam, same shape as __setPool/__setSpriteGen above: tests inject a fake
+// DI seam, same shape as __setPool: tests inject a fake
 // runner to exercise runMigrations()'s success/failure paths without hitting
 // a real database or requiring `require.main === module`.
 let migrationRunner = require('node-pg-migrate').default;
@@ -705,17 +623,8 @@ app.use('/api/achievements', createAchievementsRouter(guardPool));
 // Player routes (world bundle, misses) and admin routes (/admin/*) share one
 // mount; each route carries its own guard.
 app.use('/api/audio', audioRoutes(guardPool));
-app.use('/api/sprite-admin/effects', effectSpriteRoutes(guardPool, adminGuard, effectDispatcher, {
-  box: gpuBoxSprites,
-  loadProvider: () => aiProviders.loadActiveProviderWithSecret(guardPool, 'sprite'),
-}));
+app.use('/api/sprite-admin/effects', effectSpriteRoutes(guardPool, adminGuard, effectDispatcher));
 app.use('/api/sprite-admin/prompts', spritePromptRoutes(guardPool, adminGuard));
-app.use('/api/sprite-admin', spriteBatchRoutes(guardPool, adminGuard, spriteDispatcher, {
-  box: gpuBoxSprites,
-  loadProvider: () => aiProviders.loadActiveProviderWithSecret(guardPool, 'sprite'),
-  loadProviderById: (id) => aiProviders.loadSpriteProviderById(guardPool, id),
-  store: assetStore,
-}));
 
 // The player's fog-of-war world map (SOMET-263). Read-only, and deliberately
 // NOT the payload the admin World Map tab reads from /api/world-graph: that one
@@ -925,13 +834,6 @@ const MAX_ENTITY_DISPLAY_PX = 400;
 const IDLE_FX = ['none', 'sway', 'shine', 'drift'];
 
 function entityTypeFieldError(body) {
-  // SOMET-453. The pin rule lives in ONE place (services/providerPin.js) and is
-  // reached from here, so every caller that asks "is this entity-type body
-  // valid" gets the same answer. It used to be consulted only by the PUT route,
-  // which is how POST came to accept an invalid ai_provider_mode -- and how a
-  // unit test calling this function directly got null and threw on assert.match.
-  const pinErr = providerPinFieldError(body);
-  if (pinErr) return pinErr;
   // Props v2: the renderer's procedural idle effect. NOT NULL in the DB, so
   // a sent null is as wrong as an unknown name.
   if (body.idle_fx !== undefined && !IDLE_FX.includes(body.idle_fx)) {
@@ -1053,25 +955,6 @@ app.post('/api/entity-types', adminGuard, async (req, res) => {
     const fieldErr = entityTypeFieldError(req.body);
     if (fieldErr) return res.status(400).json({ error: fieldErr });
 
-    // The write-level rule on top of the field-level one entityTypeFieldError
-    // already ran -- same call PUT makes, so 'provider' with no id is a 400
-    // here rather than a stored half-state.
-    const pinErr = providerPinError(req.body);
-    if (pinErr) return res.status(400).json({ error: pinErr });
-
-    // A new row has no existing pin to preserve, so an absent one means the
-    // DEFAULT -- unlike the PUT below, where absent means "leave it alone" and
-    // the values are null. Same helper, different meaning for "not sent",
-    // which is exactly why this is spelled out rather than shared.
-    const pin = pinProvided(req.body)
-      ? providerPinValues(req.body)
-      : { mode: 'default', id: null };
-
-    // SOMET-591: reject a pin naming the audio profile before it is ever
-    // stored -- see providerPinModalityError for why this is not folded into
-    // providerPinError above.
-    const pinModalityErr = await providerPinModalityError(pool, pin);
-    if (pinModalityErr) return res.status(400).json({ error: pinModalityErr });
     const auraErr = await unknownAuraError(pool, req.body.auras);
     if (auraErr) return res.status(400).json({ error: auraErr });
 
@@ -1081,16 +964,16 @@ app.post('/api/entity-types', adminGuard, async (req, res) => {
         strength, dexterity, constitution, intelligence, wisdom, charisma,
         hp, max_hp, hp_regen_rate, mana, max_mana, mana_regen_rate, image,
         display_width, display_height, render_mode, is_creature, prompt, place_order,
-        behavior_id, attack_element, ai_provider_mode, ai_provider_id, point_kind,
+        behavior_id, attack_element, point_kind,
         boss_tier, element, hitbox_size, xp_reward, base_damage, auras,
         loot_rolls, loot_min_rarity, loot_rarity_bias, loot_chest, idle_fx
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35::jsonb, $36, $37, $38, $39, $40) RETURNING *`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33::jsonb, $34, $35, $36, $37, $38) RETURNING *`,
       [
         name, color, walkable ?? false, JSON.stringify(spawn_tiles || []), chance ?? 0.1,
         strength ?? 0, dexterity ?? 0, constitution ?? 0, intelligence ?? 0, wisdom ?? 0, charisma ?? 0,
         hp ?? 0, max_hp ?? 0, hp_regen_rate ?? 0, mana ?? 0, max_mana ?? 0, mana_regen_rate ?? 0, image,
         display_width, display_height, render_mode ?? 'rect', is_creature ?? false, prompt ?? '', Number(place_order) || 0,
-        behavior_id ?? null, attack_element || 'physical', pin.mode, pin.id, point_kind ?? null,
+        behavior_id ?? null, attack_element || 'physical', point_kind ?? null,
         boss_tier ?? null, element ?? null, hitbox_size ?? null, xp_reward ?? null, base_damage ?? null,
         req.body.auras == null ? null : JSON.stringify(req.body.auras),
         loot_rolls ?? null, loot_min_rarity ?? null, loot_rarity_bias ?? null, loot_chest ?? null,
@@ -1125,14 +1008,6 @@ app.put('/api/entity-types/:id', adminGuard, async (req, res) => {
   }
   const fieldErr = entityTypeFieldError(req.body);
   if (fieldErr) return res.status(400).json({ error: fieldErr });
-  // SOMET-342: the per-type generation pin. Validated here rather than left to
-  // the DB CHECK, which would surface a bad mode as a 500 with a constraint
-  // name in it, and cannot see the two states it does not constrain.
-  const pinErr = providerPinError(req.body);
-  if (pinErr) return res.status(400).json({ error: pinErr });
-  const pinSent = pinProvided(req.body);
-  const pin = pinSent ? providerPinValues(req.body) : { mode: null, id: null };
-
   // SOMET-254 follow-up: `behavior_id ?? null` alone can't tell "field
   // omitted from the request" (must COALESCE against the existing row,
   // per the fix below) apart from "field explicitly sent as null" (must
@@ -1176,15 +1051,6 @@ app.put('/api/entity-types/:id', adminGuard, async (req, res) => {
     client = await pool.connect();
     await client.query('BEGIN');
 
-    // SOMET-591: same audio-modality refusal as the POST route above. Run
-    // through `client`, not `pool` -- the transaction is already open by the
-    // time this can be checked meaningfully against the row being written,
-    // and a second connection here would just be a second round trip.
-    const pinModalityErr = await providerPinModalityError(client, pin);
-    if (pinModalityErr) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: pinModalityErr });
-    }
     const auraErr = await unknownAuraError(client, req.body.auras);
     if (auraErr) {
       await client.query('ROLLBACK');
@@ -1217,30 +1083,25 @@ app.put('/api/entity-types/:id', adminGuard, async (req, res) => {
         prompt = COALESCE($23, prompt), place_order = $24,
         behavior_id = CASE WHEN $27::boolean THEN $25 ELSE entity_types.behavior_id END,
         attack_element = COALESCE($26, entity_types.attack_element),
-        -- SOMET-342: both pin columns move together or not at all. A PUT that
-        -- omits them leaves the stored pin alone; one that sends them writes
-        -- the normalized pair, so mode and id can never disagree.
-        ai_provider_mode = CASE WHEN $28::boolean THEN $29 ELSE entity_types.ai_provider_mode END,
-        ai_provider_id = CASE WHEN $28::boolean THEN $30 ELSE entity_types.ai_provider_id END,
-        point_kind = CASE WHEN $31::boolean THEN $32 ELSE entity_types.point_kind END,
-        boss_tier = CASE WHEN $33::boolean THEN $34::text ELSE entity_types.boss_tier END,
-        element = CASE WHEN $35::boolean THEN $36::text ELSE entity_types.element END,
-        hitbox_size = CASE WHEN $37::boolean THEN $38::integer ELSE entity_types.hitbox_size END,
-        xp_reward = CASE WHEN $39::boolean THEN $40::integer ELSE entity_types.xp_reward END,
-        base_damage = CASE WHEN $41::boolean THEN $42::real ELSE entity_types.base_damage END,
-        auras = CASE WHEN $43::boolean THEN $44::jsonb ELSE entity_types.auras END,
+        point_kind = CASE WHEN $28::boolean THEN $29 ELSE entity_types.point_kind END,
+        boss_tier = CASE WHEN $30::boolean THEN $31::text ELSE entity_types.boss_tier END,
+        element = CASE WHEN $32::boolean THEN $33::text ELSE entity_types.element END,
+        hitbox_size = CASE WHEN $34::boolean THEN $35::integer ELSE entity_types.hitbox_size END,
+        xp_reward = CASE WHEN $36::boolean THEN $37::integer ELSE entity_types.xp_reward END,
+        base_damage = CASE WHEN $38::boolean THEN $39::real ELSE entity_types.base_damage END,
+        auras = CASE WHEN $40::boolean THEN $41::jsonb ELSE entity_types.auras END,
         -- SOMET-611 (S10): same present-in-body rule as boss_tier/element/
         -- etc. above -- the admin form clears a loot override back to "use
         -- tier default" by sending null, which a bare COALESCE would eat.
-        loot_rolls = CASE WHEN $45::boolean THEN $46::integer ELSE entity_types.loot_rolls END,
-        loot_min_rarity = CASE WHEN $47::boolean THEN $48::text ELSE entity_types.loot_min_rarity END,
-        loot_rarity_bias = CASE WHEN $49::boolean THEN $50::numeric ELSE entity_types.loot_rarity_bias END,
-        loot_chest = CASE WHEN $51::boolean THEN $52::boolean ELSE entity_types.loot_chest END,
+        loot_rolls = CASE WHEN $42::boolean THEN $43::integer ELSE entity_types.loot_rolls END,
+        loot_min_rarity = CASE WHEN $44::boolean THEN $45::text ELSE entity_types.loot_min_rarity END,
+        loot_rarity_bias = CASE WHEN $46::boolean THEN $47::numeric ELSE entity_types.loot_rarity_bias END,
+        loot_chest = CASE WHEN $48::boolean THEN $49::boolean ELSE entity_types.loot_chest END,
         -- Props v2: omitted leaves the effect alone (entityTypeFieldError
         -- already refused anything but none|sway|shine|drift).
-        idle_fx = CASE WHEN $53::boolean THEN $54::text ELSE entity_types.idle_fx END,
+        idle_fx = CASE WHEN $50::boolean THEN $51::text ELSE entity_types.idle_fx END,
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $55 RETURNING *`,
+      WHERE id = $52 RETURNING *`,
       [
         name, color, walkable, JSON.stringify(spawn_tiles), chance,
         strength, dexterity, constitution, intelligence, wisdom, charisma,
@@ -1261,15 +1122,10 @@ app.put('/api/entity-types/:id', adminGuard, async (req, res) => {
         // last element of this array -- entityTypes.test.js asserts
         // `params[params.length - 1]` is the id on this exact route.
         prompt ?? null, Number(place_order) || 0, behavior_id ?? null, attack_element ?? null,
-        // The three pin params sit BEFORE id for the same reason
-        // behaviorIdProvided does: entityTypes.test.js asserts that the id is
-        // `params[params.length - 1]` on this exact route, and that assertion
-        // is worth keeping -- an id landing anywhere else in this array is a
-        // WHERE clause pointed at the wrong value.
         // pointKindProvided/point_kind sit here for the same reason
-        // behaviorIdProvided/pinSent do: id must stay `params[params.length - 1]`
+        // behaviorIdProvided does: id must stay `params[params.length - 1]`
         // -- entityTypes.test.js asserts it on this exact route.
-        behaviorIdProvided, pinSent, pin.mode, pin.id, pointKindProvided, point_kind ?? null,
+        behaviorIdProvided, pointKindProvided, point_kind ?? null,
         // SOMET-603: present-in-body flags, same reason as pointKindProvided:
         // the form clears a field by sending null, which a COALESCE would eat.
         'boss_tier' in req.body, boss_tier ?? null,
@@ -2343,17 +2199,6 @@ app.put('/api/tile-types/:id', adminGuard, async (req, res) => {
     if (catalogNameTooLong(name)) {
       return res.status(400).json({ error: `name must be ${MAX_CATALOG_NAME_LEN} characters or fewer` });
     }
-    // SOMET-342: same pin, same rules, same validator as the entity route --
-    // two copies of a three-state rule is how these two editors come to
-    // disagree about what "default" means.
-    const pinErr = providerPinError(req.body);
-    if (pinErr) return res.status(400).json({ error: pinErr });
-    const pinSent = pinProvided(req.body);
-    const pin = pinSent ? providerPinValues(req.body) : { mode: null, id: null };
-    // SOMET-591: same audio-modality refusal as the entity-type routes.
-    const pinModalityErr = await providerPinModalityError(pool, pin);
-    if (pinModalityErr) return res.status(400).json({ error: pinModalityErr });
-
     // tile_types.name is referenced by entity_types.spawn_tiles and
     // biomes.terrain_tiles, both jsonb name arrays with no FK (F-027 /
     // SOMET-207). A free rename orphans them silently: the entity stops
@@ -2395,16 +2240,13 @@ app.put('/api/tile-types/:id', adminGuard, async (req, res) => {
       `UPDATE tile_types SET name = $1, color = $2, walkable = $3, speed = $4,
         valid_neighbors = $5, prompt = $6,
         wall_height = $7, place_order = $8,
-        ai_provider_mode = CASE WHEN $9::boolean THEN $10 ELSE tile_types.ai_provider_mode END,
-        ai_provider_id = CASE WHEN $9::boolean THEN $11 ELSE tile_types.ai_provider_id END,
         -- COALESCE, so a caller that omits the key keeps the stored context;
         -- an explicit '' is the user choosing "— none —" and DOES clear it.
-        art_biome = COALESCE($12, tile_types.art_biome),
+        art_biome = COALESCE($9, tile_types.art_biome),
         updated_at = CURRENT_TIMESTAMP
-       WHERE id = $13 RETURNING *`,
+       WHERE id = $10 RETURNING *`,
       [name, color, walkable, speed, JSON.stringify(valid_neighbors), prompt || '',
         Number(wall_height) || 0, Number(place_order) || 0,
-        pinSent, pin.mode, pin.id,
         typeof art_biome === 'string' ? art_biome : null, id]
     );
     
@@ -3126,366 +2968,10 @@ app.delete('/api/biomes/:id', adminGuard, async (req, res) => {
   }
 });
 
-// --- Remote AI image providers (SOMET-322 / SOMET-324) -------------------
-//
-// Registered remote image services. EVERY route here is adminGuard'd,
-// including the reads: the rows carry a base_url pointing into the operator's
-// own network and a has_token flag, neither of which is player business.
-//
-// The token itself never appears in a response -- services/aiProviders.js's
-// serializeProvider is the only thing these routes return, and it strips it.
-
-app.get('/api/ai-providers', adminGuard, async (req, res) => {
-  try {
-    res.json(await aiProviders.listProviders(pool));
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch AI providers' });
-  }
-});
-
-app.get('/api/ai-providers/:id', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  try {
-    const row = await aiProviders.getProvider(pool, id);
-    if (!row) return res.status(404).json({ error: 'AI provider not found' });
-    res.json(row);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch AI provider' });
-  }
-});
-
-app.post('/api/ai-providers', adminGuard, async (req, res) => {
-  const bad = aiProviders.providerFieldError(req.body);
-  if (bad) return res.status(400).json({ error: bad });
-  try {
-    res.status(201).json(await aiProviders.createProvider(pool, req.body));
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return res.status(409).json({ error: 'an AI provider with that name already exists' });
-    }
-    console.error(err);
-    res.status(500).json({ error: 'Failed to create AI provider' });
-  }
-});
-
-// PATCH, not PUT, and that is load-bearing: the browser cannot send back a
-// token it was never given, so a partial update is the only shape that lets
-// an admin rename a provider without wiping its credentials. See
-// buildProviderPatch for the absent/""/value convention.
-app.patch('/api/ai-providers/:id', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  const bad = aiProviders.providerFieldError(req.body, { partial: true });
-  if (bad) return res.status(400).json({ error: bad });
-  try {
-    const row = await aiProviders.updateProvider(pool, id, req.body);
-    if (!row) return res.status(404).json({ error: 'AI provider not found' });
-    res.json(row);
-  } catch (err) {
-    if (err.status === 400) return res.status(400).json({ error: err.message });
-    if (isUniqueViolation(err)) {
-      return res.status(409).json({ error: 'an AI provider with that name already exists' });
-    }
-    console.error(err);
-    res.status(500).json({ error: 'Failed to update AI provider' });
-  }
-});
-
-app.delete('/api/ai-providers/:id', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  try {
-    const deleted = await aiProviders.deleteProvider(pool, id);
-    if (!deleted) return res.status(404).json({ error: 'AI provider not found' });
-    res.json({ success: true, id: Number(id) });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to delete AI provider' });
-  }
-});
-
-// Provider templates: presets that pre-fill the Add-provider form. A template
-// never holds a token (templateFieldError), and save-as-template reads the
-// provider through the secret-free getProvider so the token is never in memory.
-const TEMPLATE_DUP = 'a template with that name exists';
-
-app.get('/api/ai-provider-templates', adminGuard, async (req, res) => {
-  try {
-    res.json(await aiProviderTemplates.listTemplates(pool));
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch AI provider templates' });
-  }
-});
-
-app.post('/api/ai-provider-templates', adminGuard, async (req, res) => {
-  const bad = aiProviderTemplates.templateFieldError(req.body);
-  if (bad) return res.status(400).json({ error: bad });
-  try {
-    res.status(201).json(await aiProviderTemplates.createTemplate(pool, req.body));
-  } catch (err) {
-    if (isUniqueViolation(err)) return res.status(409).json({ error: TEMPLATE_DUP });
-    console.error(err);
-    res.status(500).json({ error: 'Failed to create AI provider template' });
-  }
-});
-
-app.patch('/api/ai-provider-templates/:id', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  const bad = aiProviderTemplates.templateFieldError(req.body, { partial: true });
-  if (bad) return res.status(400).json({ error: bad });
-  try {
-    const row = await aiProviderTemplates.updateTemplate(pool, id, req.body);
-    if (!row) return res.status(404).json({ error: 'AI provider template not found' });
-    res.json(row);
-  } catch (err) {
-    if (isUniqueViolation(err)) return res.status(409).json({ error: TEMPLATE_DUP });
-    console.error(err);
-    res.status(500).json({ error: 'Failed to update AI provider template' });
-  }
-});
-
-app.delete('/api/ai-provider-templates/:id', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  try {
-    const deleted = await aiProviderTemplates.deleteTemplate(pool, id);
-    if (!deleted) return res.status(404).json({ error: 'AI provider template not found' });
-    res.status(204).end();
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to delete AI provider template' });
-  }
-});
-
-app.post('/api/ai-providers/:id/save-as-template', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  const name = req.body && req.body.name;
-  if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' });
-  try {
-    const provider = await aiProviders.getProvider(pool, id);
-    if (!provider) return res.status(404).json({ error: 'AI provider not found' });
-    const body = aiProviderTemplates.templateFromProvider(provider, name.trim());
-    res.status(201).json(await aiProviderTemplates.createTemplate(pool, body));
-  } catch (err) {
-    if (isUniqueViolation(err)) return res.status(409).json({ error: TEMPLATE_DUP });
-    console.error(err);
-    res.status(500).json({ error: 'Failed to save AI provider template' });
-  }
-});
-
-// Activation is its own endpoint rather than a PATCH field because it has a
-// cross-row effect: it deactivates whichever provider held the flag. Doing
-// that inside a general field update would make "rename this profile" capable
-// of silently switching which service draws every sprite.
-app.post('/api/ai-providers/:id/activate', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  try {
-    const row = await aiProviders.setActiveProvider(pool, id);
-    if (!row) return res.status(404).json({ error: 'AI provider not found' });
-    res.json(row);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to activate AI provider' });
-  }
-});
-
-// Ask a provider what models it has, and cache the answer on the row.
-//
-// A provider that is switched off is the NORMAL case here -- it is somebody's
-// desktop -- so an unreachable box answers 200 with ok:false and a reason the
-// UI can render, not a 5xx. Only a genuine server-side fault is a 500.
-//
-// On failure the previously cached list is deliberately left alone: an admin
-// who clicks Refresh while the box is asleep should not lose the model names
-// they already had.
-app.post('/api/ai-providers/:id/refresh-models', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  // Kind-aware discovery rides along on success only. It must never change the
-  // ok/error outcome of the legacy refresh, so any failure here is swallowed.
-  const withDiscovery = async (provider, body) => {
-    try {
-      const d = await providerCatalog.discover(provider);
-      if (!d.ok) return body;
-      await aiProviders.saveDiscoveryCache(pool, id, d.cache);
-      return { ...body, discovery: d.cache };
-    } catch (err) {
-      console.error('provider discovery failed', err.message);
-      return body;
-    }
-  };
-  try {
-    const provider = await aiProviders.loadProviderWithSecret(pool, id);
-    if (!provider) return res.status(404).json({ error: 'AI provider not found' });
-    if (provider.modality === 'audio') {
-      const r = await remoteAudioProvider.listStyles(provider);
-      if (!r.ok) return res.json({ ok: false, error: r.error, status: r.status ?? null });
-      const models = [...r.styles.map((s) => s.value), ...r.cues.map((c) => `cue:${c.value}`)];
-      await aiProviders.saveModelsCache(pool, id, models);
-      return res.json(await withDiscovery(provider, { ok: true, models, styles: r.styles, cues: r.cues }));
-    }
-    if (provider.modality === 'text') {
-      const r = await textProvider.listTextModels(provider);
-      if (!r.ok) return res.json({ ok: false, error: r.error, status: r.status ?? null });
-      await aiProviders.saveModelsCache(pool, id, r.models);
-      return res.json(await withDiscovery(provider, { ok: true, models: r.models }));
-    }
-    // A sprite provider's models are the box's CONCEPT models (the sheet
-    // builder's model is fixed by the box). Blank model = the box's Qwen default.
-    if (provider.modality === 'sprite') {
-      const r = await gpuBoxSprites.listConceptModels(provider);
-      if (!r.ok) return res.json({ ok: false, error: r.error, status: r.status ?? null });
-      await aiProviders.saveModelsCache(pool, id, r.models);
-      return res.json(await withDiscovery(provider, { ok: true, models: r.models }));
-    }
-    // image_edit: the box's edit capabilities. models_cache carries their ids
-    // ('' = base model) so the existing dropdown plumbing works.
-    if (provider.modality === 'image_edit') {
-      // Read edit-capabilities directly: discover() succeeds when ANY box source
-      // answers, so a failing capabilities read would cache an empty list.
-      const r = await providerCatalog.editCapabilities(provider);
-      if (!r.ok) return res.json({ ok: false, error: r.error, status: r.status ?? null });
-      const models = r.entries.map((e) => e.id);
-      const discovery = { entries: r.entries, unsupported: [], source: 'per_kind' };
-      await aiProviders.saveModelsCache(pool, id, models);
-      await aiProviders.saveDiscoveryCache(pool, id, discovery);
-      return res.json({ ok: true, models, discovery });
-    }
-    const result = await providerDiscovery.fetchModels(provider);
-    if (!result.ok) {
-      return res.json({ ok: false, error: result.error, status: result.status ?? null });
-    }
-    await aiProviders.saveModelsCache(pool, id, result.models);
-    res.json(await withDiscovery(provider, { ok: true, models: result.models }));
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to refresh models' });
-  }
-});
-
-// Reachability probe for the Test button. Same 200-with-ok:false contract.
-app.post('/api/ai-providers/:id/test', adminGuard, async (req, res) => {
-  const { id } = req.params;
-  if (invalidId(id)) return res.status(400).json({ error: 'id must be an integer' });
-  // After a passing reachability check, flag models the row names that the
-  // provider no longer offers. Only a positive "missing" result changes the
-  // outcome; a discovery failure leaves an ok Test ok. `known` skips a second
-  // fetch when the caller already holds the entries.
-  const withModelCheck = async (provider, body, known = null) => {
-    if (!body.ok) return body;
-    try {
-      let entries = known;
-      if (!entries) {
-        const d = await providerCatalog.discover(provider);
-        if (!d.ok) return body;
-        entries = d.cache.entries;
-      }
-      const missing = providerModelCheck.missingModels(provider, entries);
-      if (missing.length) return { ...body, ok: false, error: `provider no longer offers: ${missing.join(', ')}` };
-    } catch (err) {
-      console.error('provider model check failed', err.message);
-    }
-    return body;
-  };
-  try {
-    const provider = await aiProviders.loadProviderWithSecret(pool, id);
-    if (!provider) return res.status(404).json({ error: 'AI provider not found' });
-    // An audio profile has no models_path and no image request template --
-    // providerDiscovery.testConnection probes base_url/models_path, which for
-    // this box is the unauthenticated root. That certifies the box is up, not
-    // that the token works or that the audio API is reachable. listStyles
-    // hits a real authenticated audio endpoint instead, so a bad token (401)
-    // or a wrong base_url fails here the same way it would fail a real job.
-    if (provider.modality === 'audio') {
-      const startedAt = Date.now();
-      const r = await remoteAudioProvider.listStyles(provider);
-      // Spread explicitly rather than returning `r`: nothing from the
-      // provider row or an unrecognised field on `r` belongs in this
-      // response, least of all auth_token.
-      res.json(await withModelCheck(provider, {
-        ok: r.ok, status: r.status ?? null, latency_ms: Date.now() - startedAt, error: r.error ?? null,
-      }));
-      return;
-    }
-    // Same reasoning as audio: probe an AUTHENTICATED text endpoint, so a
-    // bad token fails here rather than on the first prompt write.
-    if (provider.modality === 'text') {
-      const startedAt = Date.now();
-      const r = await textProvider.listTextModels(provider);
-      res.json(await withModelCheck(provider, {
-        ok: r.ok, status: r.status ?? null, latency_ms: Date.now() - startedAt, error: r.error ?? null,
-      }));
-      return;
-    }
-    // Sprite: the box serves GET /api/action-catalog WITHOUT auth, so on its
-    // own it would test green with a stale key. Prove the key with an
-    // authenticated read (GET /api/jobs?limit=1) first, then the catalog.
-    if (provider.modality === 'sprite') {
-      const startedAt = Date.now();
-      const authed = await gpuBoxSprites.checkAuth(provider);
-      const r = authed.ok ? await gpuBoxSprites.actionCatalog(provider) : authed;
-      res.json(await withModelCheck(provider, {
-        ok: r.ok, status: r.status ?? null, latency_ms: Date.now() - startedAt, error: r.error ?? null,
-        detail: r.ok ? `${r.catalog.actions.length} actions` : null,
-      }));
-      return;
-    }
-    // image_edit: an authenticated read of the box's edit capabilities.
-    if (provider.modality === 'image_edit') {
-      const startedAt = Date.now();
-      const r = await providerCatalog.editCapabilities(provider);
-      res.json(await withModelCheck(provider, {
-        ok: r.ok, status: r.status ?? null, latency_ms: Date.now() - startedAt, error: r.error ?? null,
-        detail: r.ok ? `${r.entries.length} edit capabilities` : null,
-      }, r.ok ? r.entries : null));
-      return;
-    }
-    // Spread explicitly rather than returning the provider: nothing from the
-    // row (least of all auth_token) belongs in this response.
-    // For an image provider this is a real 1-step generation (SOMET-542), so
-    // ok means the box drew a picture, not merely that it answered HTTP.
-    const { ok, status = null, latency_ms = null, error = null, probe = null } =
-      await providerDiscovery.testConnection(provider);
-    res.json({ ok, status, latency_ms, error, probe });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to test AI provider' });
-  }
-});
-
-// --- World-spec service (remote region generator) -------------------------
-//
-// A separate remote service from the image providers, reached over the SAME
-// host and credential -- see services/worldGenService.js for why it does not
-// ride the AI-provider path (it carries JSON, not images) and why the token is
-// read from an ai_providers row rather than duplicated into its own record.
-//
-// EVERY route is adminGuard'd, reads included, for the same reason the
-// ai-providers reads are: the responses name a host inside the operator's own
-// network, and seeding a region rewrites the world graph players navigate.
-//
-// The browser never receives the bearer token. The preview PNG is PROXIED
-// through this process rather than linked directly, because an <img src>
-// pointing at the generator would either need the credential in a query string
-// or fail -- and a token in a URL ends up in history and logs.
-
 // The catalogs validateMapSpec needs: services/mapSpecCatalogs.js.
 const { mapSpecCatalogs } = require('./services/mapSpecCatalogs.js');
 
-// SOMET-587: mapSpecCatalogs() above feeds the world-gen download/seed
-// routes and deliberately omits pointArtTypes/bossTiers (neither route edits
-// art or bosses, so there is no reason to widen what they validate against).
-// The per-instance art picker's write-back DOES need checkArt to actually
-// check something, so this adds the two catalogs scripts/seed-map.js's own
-// applyMapSpec loads, without changing mapSpecCatalogs() itself and
-// therefore without changing those two existing routes' behaviour.
+// The same, plus what the per-instance art picker's write-back must check.
 async function mapSpecCatalogsWithArt(db) {
   const base = await mapSpecCatalogs(db);
   return {
@@ -3522,215 +3008,9 @@ async function resolvePointArtId(pool, body, kind) {
   return { ok: true, id: r.rows[0].id, name };
 }
 
-// One place that turns a WorldGenError into a response, so every route reports
-// an auth failure and an unreachable host as a MESSAGE with a status, never as
-// an empty body. The generator's own author shipped the opposite -- both
-// failures rendering as an empty list, indistinguishable from "nothing
-// generated yet" -- and it is the failure mode this whole surface is most
-// likely to reproduce.
-function sendWorldGenError(res, err, fallback) {
-  if (err && err.name === 'WorldGenError') {
-    return res.status(err.status).json({ error: err.message, code: err.code });
-  }
-  console.error(err);
-  return res.status(500).json({ error: fallback });
-}
-
-// SOMET-644: the local rules-only fallback when the GPU box is unreachable.
+// The region generator.
 app.use('/api/world-gen/local', worldGenLocalRoutes(guardPool));
 
-app.get('/api/world-gen/worlds', adminGuard, async (req, res) => {
-  try {
-    res.json(await worldGen.listWorlds(pool));
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to list generated regions');
-  }
-});
-
-app.get('/api/world-gen/worlds/:name', adminGuard, async (req, res) => {
-  try {
-    const spec = await worldGen.getWorldSpec(pool, req.params.name);
-    // Validated on the way through, so the UI can show "this will not seed"
-    // BEFORE anyone downloads it. The spec is returned either way -- a spec
-    // that fails validation is exactly the one an author needs to look at.
-    const errors = validateMapSpec(spec, await mapSpecCatalogs(pool));
-    res.json({ spec, valid: errors.length === 0, errors });
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to fetch region spec');
-  }
-});
-
-app.get('/api/world-gen/worlds/:name/report', adminGuard, async (req, res) => {
-  try {
-    res.json(await worldGen.getWorldReport(pool, req.params.name));
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to fetch region report');
-  }
-});
-
-app.get('/api/world-gen/worlds/:name/preview.png', adminGuard, async (req, res) => {
-  try {
-    const { buffer, contentType } = await worldGen.getPreview(pool, req.params.name);
-    res.set('Content-Type', contentType);
-    // The generator rewrites a region in place on PATCH and keeps the URL, so
-    // a cached preview would show the state before an edit -- which is the one
-    // thing the edit flow's acceptance criterion asks a person to look at.
-    res.set('Cache-Control', 'no-store');
-    res.send(buffer);
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to fetch region preview');
-  }
-});
-
-app.post('/api/world-gen/worlds', adminGuard, async (req, res) => {
-  try {
-    res.status(201).json(await worldGen.createWorld(pool, req.body));
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to create region');
-  }
-});
-
-app.patch('/api/world-gen/worlds/:name', adminGuard, async (req, res) => {
-  try {
-    res.json(await worldGen.patchWorld(pool, req.params.name, req.body));
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to edit region');
-  }
-});
-
-app.delete('/api/world-gen/worlds/:name', adminGuard, async (req, res) => {
-  try {
-    res.json(await worldGen.deleteWorld(pool, req.params.name));
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to delete region');
-  }
-});
-
-// Download: fetch the spec, VALIDATE IT, and only then write it into
-// seeds/maps/ where `make seed-map SPEC=<name>` can find it.
-//
-// Validation before writing, not after: seeds/maps/ is a checked-in authoring
-// directory, and a file that cannot seed sitting beside ones that can is a
-// trap for whoever next runs the seeder. The refusal returns the errors so
-// they can be sent back to whoever generated the spec.
-app.post('/api/world-gen/worlds/:name/download', adminGuard, async (req, res) => {
-  try {
-    const name = worldGen.assertName(req.params.name);
-    const spec = await worldGen.getWorldSpec(pool, name);
-    const errors = validateMapSpec(spec, await mapSpecCatalogs(pool));
-    if (errors.length) {
-      return res.status(422).json({
-        error: `"${name}" does not validate, so it was not written`,
-        code: 'invalid_spec',
-        errors,
-      });
-    }
-    // path.join with a name already constrained to [A-Za-z0-9_-] by
-    // assertName; the regex is what makes this safe, not the join.
-    const file = path.join(__dirname, '..', 'seeds', 'maps', `${name}.map.json`);
-    const existed = fs.existsSync(file);
-    fs.writeFileSync(file, `${JSON.stringify(spec, null, 2)}\n`, 'utf8');
-    res.json({
-      written: `seeds/maps/${name}.map.json`,
-      overwrote: existed,
-      worlds: Array.isArray(spec.worlds) ? spec.worlds.length : 0,
-      seedCommand: `make seed-map SPEC=${name}`,
-    });
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to download region spec');
-  }
-});
-
-// Seed: apply a downloaded spec to THIS database.
-//
-// GUARDED BY AN ECHOED NAME, not a boolean. This is the most destructive
-// button in the admin UI: applyMapSpec removes live doorway rows the spec does
-// not declare, and the README's one-spec-per-database rule means seeding a
-// second region leaves the first one's worlds unreachable. A `confirm: true`
-// checkbox is too easy to click past for an action that can strand every
-// player in the current world, so the caller must send back the region's own
-// name.
-//
-// `linksRemoved` is returned rather than logged, for the reason SOMET-355
-// gives at the seeding script's own warning: an operator has to be able to see
-// WHICH connections the players lost.
-app.post('/api/world-gen/worlds/:name/seed', adminGuard, async (req, res) => {
-  try {
-    const name = worldGen.assertName(req.params.name);
-    if (!req.body || req.body.confirm !== name) {
-      return res.status(400).json({
-        error: `To seed "${name}" send {"confirm": "${name}"}. Seeding rewrites the world `
-          + 'graph players navigate and removes any live doorway this spec does not declare.',
-        code: 'confirm_required',
-      });
-    }
-    const spec = await worldGen.getWorldSpec(pool, name);
-
-    // THE FRONT DOOR. A spec that declares is_entry moves it: setEntryWorld
-    // sets the target true and every other world false in one statement, so
-    // seeding a generated region takes the entry away from whatever holds it
-    // and players land in the new region instead. The existing worlds keep
-    // rendering and stay in the database -- they simply stop being where the
-    // game begins, which is the part nobody notices until they log in.
-    //
-    // A generated region is an ADDITIONAL option, not a replacement for the
-    // authored maps, so this is opt-in per request rather than implied by
-    // seeding. `keep_entry` defaults to TRUE: the safe reading of "add this
-    // region" is the one that does not move the front door.
-    const claimsEntry = Array.isArray(spec.worlds) && spec.worlds.some((w) => w.is_entry);
-    const keepEntry = req.body.keep_entry !== false;
-    const before = claimsEntry
-      ? (await pool.query('SELECT id, name FROM worlds WHERE is_entry')).rows[0] || null
-      : null;
-
-    const applied = await applyMapSpec(pool, spec);
-
-    // Restored immediately after the apply rather than by suppressing the
-    // spec's own flag: applyMapSpec is the shared applier the CLI uses too, and
-    // a route that fed it a doctored spec would be seeding something other than
-    // what it validated and what the file on disk says.
-    let entry = null;
-    if (before && keepEntry && before.id) {
-      await setEntryWorld(pool, before.id);
-      entry = { kept: before.name, note: `"${name}" declared an entry world; it was NOT made the `
-        + `game's entry. "${before.name}" still is. Pass {"keep_entry": false} to hand it over.` };
-    } else if (before && !keepEntry) {
-      entry = { moved_from: before.name, note: 'THE GAME\'S ENTRY WORLD HAS MOVED. Players now '
-        + `start in "${name}". "${before.name}" and its region are still present and still render, `
-        + 'but nothing routes players there on login.' };
-    }
-
-    res.json({
-      seeded: name,
-      ...applied,
-      entry,
-      note: 'RESTART THE BACKEND: this process cannot clear its world-preview cache, its '
-        + 'minimap overview cache, or its in-memory copy of a live world, so those keep '
-        + 'serving the old terrain.',
-    });
-  } catch (err) {
-    sendWorldGenError(res, err, 'Failed to seed region');
-  }
-});
-
-// Report the sprite-gen service's detected hardware capability so the entity
-// editor can show the tier and pick the right generation options.
-app.get('/api/sprite-capability', async (req, res) => {
-  try {
-    res.json(await spriteGen.getCapability());
-  } catch (err) {
-    console.error(err);
-    res.status(502).json({ error: 'Sprite-gen service unavailable' });
-  }
-});
-
-// Shared by /api/sprite-jobs, /api/entity-jobs and /api/tile-jobs (F-011 /
-// SOMET-191): each kicks off a generation job with the sprite-gen service
-// and records it as a queued sprite_sets row, differing only in `kind`, the
-// default frame count, and which request-body field names the subject.
-// When the caller doesn't pin a backend/tier we auto-select the tier from
-// detected hardware; the sprite-gen recipe then fills backend/frames/steps
-// for that tier.
 // The seed a single interactive generation should use.
 //
 // Replaces a flat `seed = 0`, which was wrong in two ways that only look like
@@ -3768,7 +3048,7 @@ async function resolveGenerationSeed(db, requested, kind, subject) {
     // than failing a generation the admin asked for.
     console.error('seed attempt-count lookup failed:', err);
   }
-  return bulkImageRegeneration.seedFor({ table: typeTableForKind(kind), name: subject }, attempts);
+  return bulkImageRegeneration.seedFor({ table: kind === 'tile' ? 'tile_types' : 'entity_types', name: subject }, attempts);
 }
 
 // One still picture for a tile or an entity, from forge-assets.
@@ -3801,107 +3081,20 @@ async function startForgeStill(req, res, { subject, kind, seed }) {
   return res.status(201).json(row);
 }
 
-async function startGenerationJob(req, res, { subject, kind, defaultFrames, failureMessage }) {
+// Shared by /api/entity-jobs and /api/tile-jobs.
+async function startGenerationJob(req, res, { subject, kind, failureMessage }) {
   try {
-    // Animations and directional sets still use the older generators.
-    if (kind && (Number(req.body.frames) || defaultFrames) <= 1) {
-      if (typeof subject !== 'string' || !subject.trim()) return res.status(400).json({ error: 'Say which one to draw.' });
-      const stillSeed = await resolveGenerationSeed(pool, req.body.seed, kind, subject);
-      return await startForgeStill(req, res, { subject, kind, seed: stillSeed });
+    if (typeof subject !== 'string' || !subject.trim()) return res.status(400).json({ error: 'Say which one to draw.' });
+    if (Number(req.body.frames) > 1) {
+      return res.status(400).json({ error: 'Only still pictures can be made here. Animations are made in the Sprites tab.' });
     }
-    const { base_prompt, biome, backend, frames, tier } = req.body;
     const seed = await resolveGenerationSeed(pool, req.body.seed, kind, subject);
-    // Biome art context (palette / style / exclusions) is composed into the
-    // base prompt HERE so all three job kinds get it and sprite-gen's
-    // prompts.py stays untouched. An unknown biome name degrades to the plain
-    // base prompt rather than failing the job.
-    const [biomeRow] = biome ? await loadBiomes(pool, [biome]) : [];
-    const prompt = composeBiomePrompt(base_prompt, biomeRow || null);
-
-    // SOMET-328: which service draws this. The resolution is a pure function
-    // (services/generationTarget.js) so the four-level precedence is testable
-    // on its own; everything below the branch is unchanged sprite-gen code.
-    //
-    // The two lookups are skipped entirely when the request already pins a
-    // target, so the common "no providers configured" path costs no queries.
-    const pinned = req.body.ai_provider_local === true
-      || Number.isInteger(req.body.ai_provider_id);
-    const [typeOverride, activeProvider] = pinned
-      ? [null, null]
-      : await Promise.all([
-        loadTypeOverride(pool, kind, subject).catch(() => null),
-        aiProviders.loadActiveProviderWithSecret(pool).catch(() => null),
-      ]);
-    const target = resolveGenerationTarget({
-      request: req.body, type: typeOverride, active: activeProvider,
-    });
-
-    if (target.source === 'remote') {
-      const provider = activeProvider && activeProvider.id === target.providerId
-        ? activeProvider
-        : await aiProviders.loadImageProviderWithSecret(pool, target.providerId);
-      if (!provider) {
-        return res.status(400).json({ error: 'the selected AI provider no longer exists' });
-      }
-      if (provider.enabled === false) {
-        return res.status(400).json({ error: `AI provider '${provider.name}' is disabled` });
-      }
-      const gen = remoteImageProvider.startGeneration(provider, {
-        subject, kind, prompt, seed, frames: frames || defaultFrames,
-      });
-      // Recorded in sprite_sets exactly like a local job so the admin's
-      // history is one list rather than two. `backend` carries the provider
-      // name, which is what an admin looking at an old row wants to know.
-      const row = await pool.query(
-        `INSERT INTO sprite_sets
-           (creature, backend, seed, frames, job_id, generation_kind, base_prompt, provider_id, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued') RETURNING *`,
-        [subject, `remote:${provider.name}`, seed, frames || defaultFrames, gen.job_id,
-          kind || 'creature', prompt, provider.id],
-      );
-      return res.status(201).json({ ...row.rows[0], job_id: gen.job_id, provider: provider.name });
-    }
-
-    let effectiveTier = tier;
-    if (!effectiveTier && !backend) {
-      // Best-effort: if capability lookup fails, let sprite-gen use its own default.
-      try { effectiveTier = (await spriteGen.getCapability()).tier; } catch (_) { /* ignore */ }
-    }
-    const gen = await spriteGen.postGenerate({
-      creature: subject, base_prompt: prompt, kind, backend, frames, seed, tier: effectiveTier,
-    });
-    // Record the actually-chosen backend/frames (from the recipe when not pinned).
-    const chosenBackend = backend || (gen.recipe && gen.recipe.backend) || 'stub';
-    const chosenFrames = frames || (gen.recipe && gen.recipe.frames) || defaultFrames;
-    const row = await pool.query(
-      `INSERT INTO sprite_sets
-         (creature, backend, seed, frames, job_id, generation_kind, base_prompt, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued') RETURNING *`,
-      [subject, chosenBackend, seed, chosenFrames, gen.job_id, kind || 'creature', prompt]
-    );
-    res.status(201).json({ ...row.rows[0], job_id: gen.job_id, recipe: gen.recipe });
+    return await startForgeStill(req, res, { subject, kind, seed });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: failureMessage });
+    return res.status(500).json({ error: failureMessage });
   }
 }
-
-app.post('/api/sprite-jobs', adminGuard, (req, res) => startGenerationJob(req, res, {
-  subject: req.body.entity_type, kind: undefined, defaultFrames: 4,
-  failureMessage: 'Failed to start sprite job',
-}));
-
-// Proxy job status from the sprite-gen service.
-app.get('/api/sprite-jobs/:jobId', async (req, res) => {
-  if (!JOB_ID_RE.test(req.params.jobId)) return res.status(400).json({ error: 'invalid job id' });
-  try {
-    const job = await fetchJobDocument(req.params.jobId);
-    res.json(job);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch job' });
-  }
-});
 
 // Stream a generated asset (sprite/tile texture, atlas, manifest) from MinIO to
 // the browser. Read-only; the object key is the path after /api/assets/.
@@ -3922,49 +3115,11 @@ app.get('/api/assets/*', async (req, res) => {
   }
 });
 
-// Approve a generated sprite set and link it to an entity type.
-// :id is entity_types.id (integer); pg casts the string param automatically.
-app.post('/api/entity-types/:id/sprite', adminGuard, async (req, res) => {
-  try {
-    const { atlas_key, manifest_key, job_id, static_frame, animated, frames } = req.body;
-    const result = await pool.query(
-      `UPDATE sprite_sets SET atlas_key = $1, manifest_key = $2, status = 'approved', entity_type_id = $3
-       WHERE job_id = $4 RETURNING *`,
-      [atlas_key, manifest_key, req.params.id, job_id]
-    );
-    if (!result.rows[0]) return res.status(404).json({ error: 'Sprite set not found' });
-
-    // Two atlas shapes land here:
-    //  - directional (from /api/sprite-jobs): frame keys "DIR/idx", shown as one
-    //    representative frame in 'static' mode.
-    //  - flat (from /api/entity-jobs, the tile pipeline): frame keys "0","1",…,
-    //    cycled in 'animated' mode. Flat atlases have no 'S/0', so don't claim one.
-    const sprite = animated
-      ? { atlas_key, manifest_key, frames: frames || 1 }
-      : { atlas_key, manifest_key, static_frame: static_frame || 'S/0' };
-    await pool.query(
-      `UPDATE entity_types SET sprite = $1, render_mode = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3`,
-      [JSON.stringify(sprite), animated ? 'animated' : 'static', req.params.id]
-    );
-    requestAutoShrink();
-
-    res.json({ ...result.rows[0], sprite });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to save sprite' });
-  }
-});
-
-// Entity object-image bridge: mirror /api/tile-jobs but with kind:'object', so
-// sprite-gen produces ONE framed object image (+ optional loop) instead of a
-// full directional walk set. This is the cheap path for props and for creatures
-// that don't need per-facing frames; /api/sprite-jobs stays the directional one.
 app.post('/api/entity-jobs', adminGuard, (req, res) => startGenerationJob(req, res, {
-  subject: req.body.entity_type, kind: 'object', defaultFrames: 1,
+  subject: req.body.entity_type, kind: 'object',
   failureMessage: 'Failed to start entity job',
 }));
 
-// Proxy entity job status (job ids are global to the sprite-gen job manager).
 app.get('/api/entity-jobs/:jobId', async (req, res) => {
   if (!JOB_ID_RE.test(req.params.jobId)) return res.status(400).json({ error: 'invalid job id' });
   try {
@@ -4169,7 +3324,7 @@ app.get('/api/art-subjects/:kind/:key/description', adminGuard, async (req, res)
 });
 
 // Write one, replacing whatever was active. `text` given writes it verbatim
-// (a human edit); omitted asks the active text provider for one.
+// (a human edit); omitted asks the text model for one.
 app.post('/api/art-subjects/:kind/:key/description', adminGuard, async (req, res) => {
   try {
     const { kind, key } = req.params;
@@ -4279,107 +3434,15 @@ app.post('/api/art-jobs', adminGuard, async (req, res) => {
     }
     const keys = Array.isArray(req.body.keys) ? req.body.keys.filter((k) => typeof k === 'string') : [];
     if (keys.length === 0) return res.status(400).json({ error: 'keys must be a non-empty array' });
-    const backend = ['local', 'connector'].includes(req.body.backend) ? req.body.backend : 'forge';
     const forcePrompt = req.body.force_prompt === true;
     if (forcePrompt && !catalogSubjects.takesDescription(kind)) {
       return res.status(409).json({
-        error: `${kind} builds its own prompt and cannot regenerate one with the text provider`,
+        error: `${kind} builds its own prompt and cannot regenerate one`,
       });
     }
 
-    // Per-subject provider pins resolved HERE, at enqueue, so a pinned tile or
-    // entity keeps its own provider instead of silently taking the batch's.
-    const active = await aiProviders.loadActiveProviderWithSecret(pool).catch(() => null);
-
-    // Omitting provider_id means "the active provider", which is what the
-    // console's default option says. Only when there is no active provider
-    // EITHER is this a bad request -- and then the message says so, because
-    // "provider_id is required" sends the admin looking for a field they
-    // deliberately left on its default.
-    //
-    // SOMET-535: never for a LOCAL run. Local jobs are drawn by sprite-gen, and
-    // recording the active provider on them is how "Local" was drawn remotely.
-    const chosen = bodyProviderId(req.body.provider_id);
-    if (chosen.error) return res.status(400).json({ error: chosen.error });
-    const providerId = backend === 'connector' ? (chosen.id || (active ? active.id : null)) : null;
-    if (backend === 'connector' && !providerId) {
-      return res.status(400).json({
-        error: 'no provider chosen and no active provider is set -- pick one in the '
-          + 'Provider list, or mark a provider active under AI Providers',
-      });
-    }
-    // A named provider must exist. Without this the enqueue hit the
-    // art_jobs.provider_id foreign key and answered a bare 500 (SOMET-538
-    // re-validation); /dispatch already answers the same mistake with a 404.
-    if (backend === 'connector' && chosen.id) {
-      const { rows: found } = await pool.query(
-        'SELECT 1 FROM ai_providers WHERE id = $1', [chosen.id]);
-      if (found.length === 0) {
-        return res.status(404).json({ error: `provider ${chosen.id} not found` });
-      }
-    }
-    const { subjects, unknown } = await catalogSubjects.subjectsForEnqueue(
-      pool, kind, keys, { active, fallbackProviderId: providerId, backend },
-    );
-
-    // SOMET-594. Refuse at the SOURCE. An object queued on a provider that
-    // renders below 1024 can never be drawn -- the drain skips it -- so
-    // accepting it only defers the error to a batch that then leaves it
-    // stranded. Checked per subject's RESOLVED provider, since a pinned type
-    // goes to its pin rather than to the one picked in the console.
-    //
-    // Only subjects this call would actually ADD. One already queued or
-    // running is answered as already_live and left untouched, so refusing over
-    // it blocked nothing and told the admin to fix a provider that had nothing
-    // to do with it ("Queued 0 of 1 -- 1 already in flight" under a red error).
-    const { rows: liveRows } = await pool.query(
-      `SELECT subject_key FROM art_jobs
-        WHERE subject_kind = $1 AND subject_key = ANY($2::text[])
-          AND state IN ('queued', 'running')`,
-      [kind, subjects.map((s) => s.key)]);
-    const live = new Set(liveRows.map((r) => r.subject_key));
-    const fresh = subjects.filter((s) => !live.has(s.key));
-    if (backend === 'connector' && catalogSubjects.registryFor(kind).generationKind === 'object') {
-      const ids = [...new Set(fresh.filter((s) => s.backend !== 'local')
-        .map((s) => s.providerId).filter(Number.isInteger))];
-      const { rows: provs } = await pool.query(
-        "SELECT id, name, request_template FROM ai_providers WHERE modality = 'image'");
-      const tooSmall = provs.filter((p) => ids.includes(p.id) && artDispatcher.providerSizeRefusal(p));
-      if (tooSmall.length) {
-        const ok = provs.filter((p) => !artDispatcher.providerSizeRefusal(p)).map((p) => `"${p.name}"`);
-        const okList = ok.length ? ok.join(' or ') : null;
-        const small = new Set(tooSmall.map((p) => p.id));
-        const nameOf = (id) => `"${provs.find((p) => p.id === id).name}"`;
-        // A subject whose type is PINNED elsewhere ignores the console's pick,
-        // so "pick X in the Provider list" would point at a control that is
-        // not the cause. Name the pinned subjects and the pin instead.
-        const pinned = fresh.filter((s) => s.pinned && small.has(s.providerId));
-        const fixes = [];
-        if (pinned.length) {
-          const byProv = new Map();
-          for (const s of pinned) byProv.set(s.providerId, [...(byProv.get(s.providerId) || []), s.key]);
-          for (const [id, keys] of byProv) {
-            fixes.push(`${keys.map((k) => `"${k}"`).join(', ')} ${keys.length === 1 ? 'is' : 'are'} `
-              + `pinned to ${nameOf(id)} by its ${kind} type -- change that type's AI provider`
-              + `${okList ? ` to ${okList}` : ''}.`);
-          }
-        }
-        if (fresh.some((s) => !s.pinned && small.has(s.providerId))) {
-          fixes.push(okList ? `Pick ${okList} in the Provider list.`
-            : 'Set a provider\'s request_template width/height to 1024.');
-        }
-        return res.status(400).json({
-          error: `${kind} is drawn as an isolated object and needs a 1024px provider; `
-            + `${tooSmall.map((p) => `"${p.name}"`).join(', ')} renders smaller. `
-            + fixes.join(' '),
-          code: 'PROVIDER_TOO_SMALL',
-        });
-      }
-    }
-
-    const rows = await artJobQueue.enqueue(pool, subjects, {
-      backend, providerId, forcePrompt,
-    });
+    const { subjects, unknown } = await catalogSubjects.subjectsForEnqueue(pool, kind, keys);
+    const rows = await artJobQueue.enqueue(pool, subjects, { forcePrompt });
     res.status(201).json({
       requested: keys.length,
       queued: rows.length,
@@ -4425,13 +3488,6 @@ app.get('/api/art-jobs', adminGuard, async (req, res) => {
         WHERE f.state = 'failed' AND ${ART_FAILURE_UNRESOLVED}
         ORDER BY f.updated_at DESC`,
     );
-    // SOMET-594. Re-check the drain's blocked snapshot against the queue as it
-    // is NOW, so the console never offers to remove rows that are gone.
-    const { rows: queuedGroups } = await pool.query(
-      `SELECT subject_kind AS kind, provider_id, count(*)::int AS count
-         FROM art_jobs WHERE state = 'queued' GROUP BY subject_kind, provider_id`,
-    );
-    artDispatcher.retainBlocked(queuedGroups);
     res.json({
       stats: await artJobQueue.stats(pool),
       run: artDispatcher.runStatus(),
@@ -4456,76 +3512,26 @@ app.get('/api/art-jobs', adminGuard, async (req, res) => {
 // Start draining. Returns immediately; poll GET /api/art-jobs.
 app.post('/api/art-jobs/dispatch', adminGuard, async (req, res) => {
   try {
-    const chosen = bodyProviderId(req.body.provider_id);
-    if (chosen.error) return res.status(400).json({ error: chosen.error });
-    const providerId = chosen.id;
-    // SOMET-535. A queue holding only LOCAL jobs needs no provider: sprite-gen
-    // draws them. Anything a connector would draw still needs one.
-    //
     // A running batch is answered first: it has already CLAIMED its job, so
-    // the queue below can look empty and the provider-less checks would give
-    // a false reason (a double-click on Start under Local got "the queue
-    // holds connector jobs").
+    // the queue below can look empty and give a double-click a false reason.
     if (artDispatcher.runStatus().running) {
       return res.status(409).json({
         error: 'an art batch is already running', run: artDispatcher.runStatus(),
       });
     }
-    let provider = null;
-    if (providerId) {
-      provider = await aiProviders.loadImageProviderWithSecret(pool, providerId);
-      if (!provider) return res.status(404).json({ error: 'provider not found' });
-    } else {
-      const { rows: [mix] } = await pool.query(
-        `SELECT count(*) FILTER (WHERE backend = 'local')::int AS local,
-                count(*) FILTER (WHERE backend = 'connector')::int AS connector,
-                count(*) FILTER (WHERE backend = 'forge')::int AS forge
-           FROM art_jobs WHERE state = 'queued'`);
-      if (mix.connector > 0) {
-        return res.status(400).json({
-          error: `provider_id is required -- the queue holds ${mix.connector} connector `
-            + 'job(s); only a queue of local jobs can start without one',
-        });
-      }
-      // Kept a refusal rather than a no-op drain, with the true reason.
-      if (mix.local + mix.forge === 0) {
-        return res.status(400).json({ error: 'nothing is queued -- queue subjects first' });
-      }
-    }
-
-    // The resolution precondition, against WHAT IS QUEUED rather than the
-    // batch provider alone: each job carries its own provider pin. `blocked`
-    // lists every queued (kind, provider) group that would be drawn below the
-    // object minimum, so the console can offer to drop exactly those rows.
-    if (!artDispatcher.runStatus().running && provider) {
-      const refusal = await artDispatcher.objectSizeRefusal(pool, provider);
-      if (refusal) throw refusal;
-    }
+    const { rows: [{ n }] } = await pool.query("SELECT count(*)::int AS n FROM art_jobs WHERE state = 'queued'");
+    if (n === 0) return res.status(400).json({ error: 'nothing is queued -- queue subjects first' });
 
     const status = artDispatcher.startDrain(pool, {
-      provider,
-      // The same sprite-gen client the interactive local path uses (and the
-      // one __setSpriteGen swaps in tests), for backend='local' jobs.
-      deps: { spriteGen },
-      forgeImages,
+      images: forgeImages,
       limit: Math.min(Math.max(parseInt(req.body.limit, 10) || 10, 1), 100),
-      // Defaults to ONE. The remote card's effective headroom is under one
-      // SDXL pipeline, so two concurrent generations ask the driver for memory
-      // that is not there -- the ENOMEM behind every fault this provider has
-      // had. A caller that knows its provider has room can still say so.
+      // One at a time by default: the service has one GPU, shared with other projects.
       concurrency: Math.min(Math.max(parseInt(req.body.concurrency, 10) || 1, 1), 8),
     });
     res.status(202).json(status);
   } catch (err) {
     if (err.code === 'ALREADY_RUNNING') {
       return res.status(409).json({ error: err.message, run: artDispatcher.runStatus() });
-    }
-    // The resolution precondition. A 400 rather than a 500 because this is a
-    // configuration the admin can fix, and the message says how -- below SDXL's
-    // native size the model returns sprite sheets that look like art and pass
-    // every check but the eye.
-    if (err.code === 'PROVIDER_TOO_SMALL') {
-      return res.status(400).json({ error: err.message, blocked: err.blocked || [] });
     }
     console.error(err);
     res.status(500).json({ error: 'Failed to start the art batch' });
@@ -4612,7 +3618,7 @@ app.post('/api/art-jobs/requeue', adminGuard, async (req, res) => {
       // for no reason.
       //
       // SOMET-544 finishes the job: a description is only ONE input. The
-      // backdrop, the framing and the provider's template are code and config,
+      // backdrop, the framing and the concept are code and config,
       // and moving the backdrop off white (SOMET-545) changed every cutout
       // subject's request without touching a row the check above reads. So a
       // subject also qualifies when the request it would be sent NOW differs
@@ -4641,8 +3647,8 @@ app.post('/api/art-jobs/requeue', adminGuard, async (req, res) => {
         return res.status(409).json({
           error: action === 'reseed'
             ? 'these failed for a reason a retry cannot fix -- the seed is derived from the '
-              + 'subject and nothing in their request (description, prompt, backdrop, provider '
-              + 'settings) has changed since, so the same image comes back. Rewrite the '
+              + 'subject and nothing in their request (description, prompt, notes, concept) '
+              + 'has changed since, so the same image comes back. Rewrite the '
               + 'description, or retry with a new seed (reseed:true) for a different take.'
             : 'these failed for a reason a retry cannot fix -- change the configuration first.',
           action,
@@ -4748,55 +3754,14 @@ app.post('/api/art-jobs/requeue-stale', adminGuard, async (req, res) => {
 // the drain would report failures for subjects nobody asked it to stop.
 app.post('/api/art-jobs/clear', adminGuard, async (req, res) => {
   try {
-    // `groups` scopes the clear to (kind, provider_id) pairs -- what a
-    // PROVIDER_TOO_SMALL refusal lists as `blocked`. QUEUED rows only when
-    // scoped: the admin is dropping work that has not started, and a claimed
-    // row is a separate recovery (Rescue stranded jobs). provider_id null
-    // matches unpinned rows, hence IS NOT DISTINCT FROM.
-    //
-    // FAILS CLOSED: a `groups` that is present but not an array is a malformed
-    // scope, and must be refused -- reading it as "no scope" would take the
-    // clear-everything branch below and wipe the queue (SOMET-593).
-    const body = req.body || {};
-    if ('groups' in body && !Array.isArray(body.groups)) {
-      return res.status(400).json({ error: 'groups must be [{ kind, provider_id }]' });
+    if (artDispatcher.runStatus().running) {
+      return res.status(409).json({
+        error: 'a batch is running -- press Stop and let the subjects in flight finish first',
+      });
     }
-    const groups = 'groups' in body ? body.groups : null;
-    let rows;
-    if (groups) {
-      // Bounded to int4: Number.isInteger alone let 99999999999 through to the
-      // $2::int[] cast, which threw and came back a 500 rather than a 400.
-      const valid = groups.filter((g) => g && typeof g.kind === 'string'
-        && (g.provider_id === null || (Number.isInteger(g.provider_id)
-          && g.provider_id >= -2147483648 && g.provider_id <= 2147483647)));
-      if (valid.length === 0 || valid.length !== groups.length) {
-        return res.status(400).json({ error: 'groups must be [{ kind, provider_id }]' });
-      }
-      ({ rows } = await pool.query(
-        `DELETE FROM art_jobs j
-          USING unnest($1::text[], $2::int[]) AS g(kind, provider_id)
-          WHERE j.state = 'queued' AND j.subject_kind = g.kind
-            AND j.provider_id IS NOT DISTINCT FROM g.provider_id
-          RETURNING j.state`,
-        [valid.map((g) => g.kind), valid.map((g) => g.provider_id)],
-      ));
-      artDispatcher.forgetBlocked(valid);
-    } else {
-      // Only the UNSCOPED clear is refused mid-batch: it takes claimed rows.
-      // A scoped clear deletes queued rows only, and a running drain skips
-      // blocked groups rather than claiming them (SOMET-594), so removing
-      // them while it runs is exactly what the console offers.
-      if (artDispatcher.runStatus().running) {
-        return res.status(409).json({
-          error: 'a batch is running -- press Stop and let the subjects in flight finish first',
-        });
-      }
-      ({ rows } = await pool.query(
-        "DELETE FROM art_jobs WHERE state IN ('queued', 'running') RETURNING state",
-      ));
-      // Nothing is queued any more, so nothing is blocked (SOMET-594).
-      artDispatcher.retainBlocked([]);
-    }
+    const { rows } = await pool.query(
+      "DELETE FROM art_jobs WHERE state IN ('queued', 'running') RETURNING state",
+    );
     res.json({
       cleared: rows.length,
       queued: rows.filter((r) => r.state === 'queued').length,
@@ -4809,18 +3774,8 @@ app.post('/api/art-jobs/clear', adminGuard, async (req, res) => {
   }
 });
 
-// Shared by entity-types/:id/image, tile-types/:id/image and
-// tile-types/:id/sprite (F-011 / SOMET-191): job_id is optional for all
-// three -- if present, mark the sprite_sets row approved (and, for entity
-// types only, link it via entity_type_id; sprite_sets has no tile_type_id
-// column) -- then persist the asset onto the catalog row and return it.
-// entity-types/:id/sprite is deliberately NOT folded in here: unlike these
-// three, it requires job_id (its sprite_sets UPDATE has no `if (job_id)`
-// guard and 404s when the row isn't found), it branches into two different
-// response shapes (animated vs static/directional), and it returns the
-// sprite_sets row rather than the catalog row -- forcing it into this same
-// shape would risk quietly weakening that route's contract, which is worse
-// than leaving one route hand-written.
+// Shared by the entity and tile /image routes. job_id is optional: when present its
+// sprite_sets row is marked approved too.
 async function approveGeneratedAsset(req, res, {
   jobId, spriteSetsUpdate, catalogUpdate, notFoundMessage, failureMessage,
 }) {
@@ -4861,14 +3816,11 @@ app.post('/api/entity-types/:id/image', adminGuard, (req, res) => {
   });
 });
 
-// Tile generation bridge: mirror /api/sprite-jobs but with kind:'tile' so
-// sprite-gen produces a seamless texture (+ optional loop), not a directional set.
 app.post('/api/tile-jobs', adminGuard, (req, res) => startGenerationJob(req, res, {
-  subject: req.body.tile_type, kind: 'tile', defaultFrames: 1,
+  subject: req.body.tile_type, kind: 'tile',
   failureMessage: 'Failed to start tile job',
 }));
 
-// Proxy tile job status (job ids are global to the sprite-gen job manager).
 app.get('/api/tile-jobs/:jobId', async (req, res) => {
   if (!JOB_ID_RE.test(req.params.jobId)) return res.status(400).json({ error: 'invalid job id' });
   try {
@@ -4899,25 +3851,6 @@ app.post('/api/tile-types/:id/image', adminGuard, (req, res) => {
     },
     notFoundMessage: 'Tile type not found',
     failureMessage: 'Failed to save tile image',
-  });
-});
-
-// Approve a generated animation atlas and link it to a tile type.
-app.post('/api/tile-types/:id/sprite', adminGuard, (req, res) => {
-  const { atlas_key, manifest_key, frames, job_id } = req.body;
-  const sprite = { atlas_key, manifest_key, frames: frames || 1 };
-  return approveGeneratedAsset(req, res, {
-    jobId: job_id,
-    spriteSetsUpdate: {
-      sql: `UPDATE sprite_sets SET atlas_key = $1, manifest_key = $2, status = 'approved' WHERE job_id = $3`,
-      params: [atlas_key, manifest_key, job_id],
-    },
-    catalogUpdate: {
-      sql: `UPDATE tile_types SET sprite = $1, render_mode = 'animated', updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *`,
-      params: [JSON.stringify(sprite), req.params.id],
-    },
-    notFoundMessage: 'Tile type not found',
-    failureMessage: 'Failed to save tile sprite',
   });
 });
 
@@ -6229,27 +5162,16 @@ if (require.main === module) {
       endPool: () => pool.end(),
     });
 
-    // SOMET-721: a sprite batch lives in memory, so a restart ended it. Never blocks boot.
-    try {
-      const n = await resumeInterruptedBatch({ db: guardPool, dispatcher: spriteDispatcher });
-      if (n) console.log(`sprite batch: resumed after a restart, ${n} interrupted row(s) requeued`);
-    } catch (err) {
-      console.error('sprite batch: could not resume after a restart:', err.message);
-    }
-    try {
-      const n = await resumeEffectsOnBoot({ dispatcher: effectDispatcher });
-      if (n) console.log(`effect sprites: resumed after a restart, ${n} interrupted row(s) requeued`);
-      // Queued rows (e.g. waiting for a prompt rewrite) need a kick too, or the creature batch
-      // pauses for effects nobody processes. Only the resume-enabled process kicks (no double submit).
-      if (process.env.EFFECT_RESUME_ON_BOOT === 'true' || process.env.SPRITE_RESUME_ON_BOOT === 'true') Promise.resolve(effectDispatcher.kick()).catch(() => {});
-    } catch (err) {
-      console.error('effect sprites: could not resume after a restart:', err.message);
+    // Only the process told to picks up interrupted effects: two would draw them twice.
+    if (process.env.EFFECT_RESUME_ON_BOOT === 'true') {
+      effectDispatcher.resumeInterrupted().then(() => effectDispatcher.kick())
+        .catch((err) => console.error('effects: could not resume after a restart:', err.message));
     }
   })();
 }
 
 module.exports = {
-  app, __setSpriteGen, __setForgeImages, __setPool, __setAuthorityHandle, validateItemType, boundedCacheSet,
+  app, __setForgeImages, __setPool, __setAuthorityHandle, validateItemType, boundedCacheSet,
   apiRateLimiter, behaviorFieldError, abilityFieldError, behaviorAbilitiesError, behaviorSkillsError,
   entityTypeFieldError, shouldMigrateOnBoot, runMigrations, __setMigrationRunner, __setSpecDir,
 };

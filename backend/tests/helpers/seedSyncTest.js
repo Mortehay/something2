@@ -104,4 +104,27 @@ async function cleanupSx(pool) {
   await pool.query("DELETE FROM seed_export_runs WHERE group_id LIKE 'sx\\_%'");
 }
 
-module.exports = { SEED_SYNC_TEST_LOCK, withSeedSyncLock, makeTempSyncDir, cleanupSx };
+// No registered group holds a secret, so the rules that keep a secret out of files, diffs and
+// routes are tested on the retired ai_providers table, registered for the test only.
+const SECRET_GROUP = {
+  id: 'ai_providers',
+  label: 'SX secrets',
+  tables: [{
+    table: 'ai_providers',
+    naturalKey: ['name'],
+    omit: {
+      id: 'local', created_at: 'local', updated_at: 'local', sync_uuid: 'identity', is_active: 'per-PC choice',
+      models_cache: 'cache', models_fetched_at: 'cache', discovery_cache: 'cache', discovery_fetched_at: 'cache',
+    },
+    secretColumns: ['auth_token'],
+    secretNeededIf: 'auth_header_name',
+    refs: {},
+  }],
+};
+
+function withSecretGroup(body) {
+  const { _withTestGroups } = require('../../src/services/seedSync/registry.js');
+  return (...args) => _withTestGroups([SECRET_GROUP], () => body(...args));
+}
+
+module.exports = { SEED_SYNC_TEST_LOCK, withSeedSyncLock, makeTempSyncDir, cleanupSx, withSecretGroup };

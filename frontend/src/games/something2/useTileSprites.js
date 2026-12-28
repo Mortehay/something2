@@ -68,22 +68,3 @@ export function useApproveTileImage() {
     onError: (e) => toast.error(e.message),
   });
 }
-
-export function useApproveTileSprite() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ tileId, ...body }) => {
-      const res = await apiFetch(`${API}/api/tile-types/${tileId}/sprite`, {
-        method: "POST", headers: authHeaders(), body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error("failed to approve tile animation");
-      return res.json();
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tileTypes"] });
-      qc.invalidateQueries({ queryKey: ["mapTiles"] });
-      toast.success("Animation approved");
-    },
-    onError: (e) => toast.error(e.message),
-  });
-}

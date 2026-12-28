@@ -72,7 +72,7 @@ function holdSync(label) {
 // applies them on boot (index.js's shouldMigrateOnBoot) -- the tab only offers
 // a restart for pending migrations when a restart actually runs them.
 module.exports = function seedExportRoutes(pool, {
-  processStartedAt, store, boxDeps,
+  processStartedAt, store,
   migrationsDir = path.join(__dirname, '..', '..', 'migrations'), migrateOnBoot = false,
 } = {}) {
   const router = express.Router();
@@ -110,8 +110,6 @@ module.exports = function seedExportRoutes(pool, {
           inGit: d.header || null,
           // An adapter group's note for the badge (maps: baseline_pending).
           ...(d.hint ? { hint: d.hint } : {}),
-          // Maps: specs the GPU box was not updated for (mapsBoxPush.boxNote).
-          ...(d.note ? { note: d.note } : {}),
         });
       } catch (err) {
         if (!(err instanceof SyncFileError)) throw err;
@@ -145,7 +143,7 @@ module.exports = function seedExportRoutes(pool, {
     refuseIfBusy();
     if (runsAsJob(getGroup(groupId))) {
       const job = jobs.startJob({
-        groupId, action: 'export', run: (ctx) => exportGroup(pool, groupId, { ...storeOpt, pushToBox: true, boxDeps, ...ctx }),
+        groupId, action: 'export', run: (ctx) => exportGroup(pool, groupId, { ...storeOpt, ...ctx }),
       });
       return res.status(202).json({ job });
     }

@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { Pool } = require('pg');
-const { withSeedSyncLock, cleanupSx, makeTempSyncDir } = require('./helpers/seedSyncTest.js');
+const { withSeedSyncLock, cleanupSx, makeTempSyncDir, withSecretGroup } = require('./helpers/seedSyncTest.js');
 
 const DB_URL = process.env.TEST_DATABASE_URL
   || process.env.DATABASE_URL
@@ -306,7 +306,7 @@ dbTest('preview blocks only deletable kinds; unreferenced delete goes through', 
   assert.strictEqual(cq.rowCount, 1, 'updating a referenced quest keeps player data');
 });
 
-dbTest('new ai_provider from git arrives with NULL token; existing keeps its token', async (t, pool) => {
+dbTest('new ai_provider from git arrives with NULL token; existing keeps its token', withSecretGroup(async (t, pool) => {
   await pool.query(
     "INSERT INTO ai_providers (name, base_url, request_template, auth_token) VALUES ('sx_p1', 'http://x', '{\"a\":1}', 'sx-secret')");
   const p1 = await snap(pool, 'ai_providers', 'sx_p1');
@@ -329,7 +329,7 @@ dbTest('new ai_provider from git arrives with NULL token; existing keeps its tok
   assert.deepStrictEqual(rows[1].request_template, { z: { a: 1, b: 2 } });
   assert.strictEqual(rows[1].sync_uuid, p2.sync_uuid);
   assert.deepStrictEqual(sxRows(await previewSeed(pool, 'ai_providers')), []);
-});
+}));
 
 dbTest('schema_newer refuses', async (t, pool) => {
   await addQuest(pool, 'sx_a');
@@ -954,12 +954,12 @@ const bdropSpec = {
 };
 const entBSpec = {
   table: 'entity_types', naturalKey: ['name'],
-  omit: { ...LOCAL, ai_provider_id: 'test group', point_kind: 'test group' },
+  omit: { ...LOCAL, ai_provider_id: 'retired', point_kind: 'test group' },
   secretColumns: [], refs: { behavior_id: BEH_REF, element: ELEMENT_REF },
 };
 const entPSpec = {
   table: 'entity_types', naturalKey: ['name'],
-  omit: { ...LOCAL, ai_provider_id: 'test group', point_kind: 'test group', behavior_id: 'test group' },
+  omit: { ...LOCAL, ai_provider_id: 'retired', point_kind: 'test group', behavior_id: 'test group' },
   secretColumns: [], refs: { element: ELEMENT_REF },
 };
 const dropsSpec = {
@@ -1423,7 +1423,7 @@ p2Test('apply also waits for an open write to a by-uuid ref target outside the g
   assert.strictEqual((await q1(pool, 'SELECT aggro_radius FROM creature_behaviors WHERE id = $1', [b.id])).aggro_radius, 9);
 });
 
-dbTest('auth_token is never written from a file, even when a changed row carries one', async (t, pool) => {
+dbTest('auth_token is never written from a file, even when a changed row carries one', withSecretGroup(async (t, pool) => {
   await pool.query(
     "INSERT INTO ai_providers (name, base_url, request_template, auth_token) VALUES ('sx_p1', 'http://x', '{\"a\":1}', 'sx-secret')");
   const p1 = await snap(pool, 'ai_providers', 'sx_p1');
@@ -1432,4 +1432,4 @@ dbTest('auth_token is never written from a file, even when a changed row carries
   await apply(pool, 'ai_providers', {});
   const r = await q1(pool, "SELECT model, auth_token FROM ai_providers WHERE name = 'sx_p1'");
   assert.deepStrictEqual(r, { model: 'sx-m', auth_token: 'sx-secret' });
-});
+}));
