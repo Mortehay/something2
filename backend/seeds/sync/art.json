@@ -1,6 +1,6 @@
 {
   "header": {
-    "exported_at": "2027-01-01T19:55:12.990Z",
+    "exported_at": "2027-01-01T20:26:16.844Z",
     "exported_by": "linux-dev",
     "group": "art",
     "row_counts": {
@@ -14106,8 +14106,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Archer.png",
-          "sha256": "1fdba69870b790d54412942cb957ceb5f6ac1d9c09c4598909339d308eb9ed48"
+          "file": "textures/character-appearances/Archer_1.png",
+          "sha256": "bf417ed01f276453bafd5b8b148fdc823c1d0bdfe10a74a418846ed5f7830277"
         },
         "name": "Archer",
         "prompt": "",
@@ -15498,8 +15498,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Cultist.png",
-          "sha256": "617071a4d5dac4b49914ac96a9e4ea80c394963e1a7b1e3dd95969c2ed269687"
+          "file": "textures/character-appearances/Cultist_1.png",
+          "sha256": "56606a24f6d331ae568e49af3f1698eb2b8327dc86b49a9740a8859e4cddf0c3"
         },
         "name": "Cultist",
         "prompt": "",
@@ -16070,8 +16070,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Druid.png",
-          "sha256": "70693e4b95811613d1573d540064883717e555f40f16e27bc2a5009acd75bc45"
+          "file": "textures/character-appearances/Druid_1.png",
+          "sha256": "66ed7f93687094cc45f8eaf9f5ab5db7d7cded2837190fadf1693162506570cc"
         },
         "name": "Druid",
         "prompt": "",
@@ -17748,8 +17748,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Mage.png",
-          "sha256": "d292389032c00286eeefb5eacab89487d9168968cf9b405ed91392388a8c94a9"
+          "file": "textures/character-appearances/Mage_1.png",
+          "sha256": "f0e8d0cc62ae52375e5f118895c32ea389cdc9f7a9f162c12dba719f83e01ccd"
         },
         "name": "Mage",
         "prompt": "",
@@ -17764,8 +17764,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Monk.png",
-          "sha256": "1098f78dcdd6779790422301fe8883f581e7a794b11a8293385db3bbb4e1c4b3"
+          "file": "textures/character-appearances/Monk_1.png",
+          "sha256": "9f1f702445b7a5ef88ab5d6fc2564d1c21514ae6c3363704db8bedc2cc180252"
         },
         "name": "Monk",
         "prompt": "",
@@ -20564,8 +20564,8 @@
         "display_width": null,
         "idle_fx": "none",
         "image": {
-          "file": "textures/entities/Warrior.png",
-          "sha256": "571d42a3822f5daf8f0604e173dc5b11dc53c608a0c0fbbc56853a89276ac288"
+          "file": "textures/character-appearances/Warrior_1.png",
+          "sha256": "f166692597b9302429f6900702354ec6bc37c9c98c432c9f240f0c4778db436e"
         },
         "name": "Warrior",
         "prompt": "",
@@ -37013,19 +37013,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "1fdba69870b790d54412942cb957ceb5f6ac1d9c09c4598909339d308eb9ed48",
+        "source_asset_sha256": "bf417ed01f276453bafd5b8b148fdc823c1d0bdfe10a74a418846ed5f7830277",
         "subject_column": "image",
         "subject_key": "Archer",
         "subject_table": "entity_types",
         "sync_uuid": "7224792b-6dcd-4785-9831-4a26933050c0",
-        "web_bytes": 15618,
-        "web_height": 246,
+        "web_bytes": 15392,
+        "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Archer_image.webp",
-          "sha256": "51a56d1b4e5c6cd352020f16198854884bfbb1596710d1c25e40f28aa584deb6"
+          "sha256": "0d57b77ab84e19e0360f1230577a883d72c460e0214f2ffadfcfbd011c5526c2"
         },
         "web_sprite": null,
-        "web_width": 256
+        "web_width": 131
       },
       {
         "active": true,
@@ -38969,19 +38969,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "617071a4d5dac4b49914ac96a9e4ea80c394963e1a7b1e3dd95969c2ed269687",
+        "source_asset_sha256": "56606a24f6d331ae568e49af3f1698eb2b8327dc86b49a9740a8859e4cddf0c3",
         "subject_column": "image",
         "subject_key": "Cultist",
         "subject_table": "entity_types",
         "sync_uuid": "141f9d90-3148-45b5-9e9d-35ef73f69a5e",
-        "web_bytes": 14754,
+        "web_bytes": 12674,
         "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Cultist_image.webp",
-          "sha256": "d5d6002140c55d1b88aee928dbf09fa5616a41f50525df59d72fe9dfe7b87f88"
+          "sha256": "dbb57ad9b1b71b296154ea7ecf93dc5041450674136e16812c81c39fd3c2a58c"
         },
         "web_sprite": null,
-        "web_width": 168
+        "web_width": 164
       },
       {
         "active": true,
@@ -39765,19 +39765,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "70693e4b95811613d1573d540064883717e555f40f16e27bc2a5009acd75bc45",
+        "source_asset_sha256": "66ed7f93687094cc45f8eaf9f5ab5db7d7cded2837190fadf1693162506570cc",
         "subject_column": "image",
         "subject_key": "Druid",
         "subject_table": "entity_types",
         "sync_uuid": "356894ed-fdc7-4a80-89c4-a38ff992d534",
-        "web_bytes": 16652,
+        "web_bytes": 15248,
         "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Druid_image.webp",
-          "sha256": "3c654e3b839c34846cc0bf07db4be052331379c93d1596732617b17cf83dedb9"
+          "sha256": "a47deb31b6e0016df5cb1dd92e63014f93fac9ad1f6982d8d8bc12fb7c6ce8be"
         },
         "web_sprite": null,
-        "web_width": 190
+        "web_width": 195
       },
       {
         "active": true,
@@ -42119,19 +42119,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "d292389032c00286eeefb5eacab89487d9168968cf9b405ed91392388a8c94a9",
+        "source_asset_sha256": "f0e8d0cc62ae52375e5f118895c32ea389cdc9f7a9f162c12dba719f83e01ccd",
         "subject_column": "image",
         "subject_key": "Mage",
         "subject_table": "entity_types",
         "sync_uuid": "5b877bed-7ea7-4810-9610-c2bf77ec9cea",
-        "web_bytes": 15904,
+        "web_bytes": 12912,
         "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Mage_image.webp",
-          "sha256": "d241650cce208b9d0d1c75deb52314c321f4c2865697c6d9655b93fd2f865bb1"
+          "sha256": "7b96f4175bb44665327283ea2479a5789df91b9b1a9eb4d7be96162ce8b7840e"
         },
         "web_sprite": null,
-        "web_width": 220
+        "web_width": 150
       },
       {
         "active": true,
@@ -42139,19 +42139,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "1098f78dcdd6779790422301fe8883f581e7a794b11a8293385db3bbb4e1c4b3",
+        "source_asset_sha256": "9f1f702445b7a5ef88ab5d6fc2564d1c21514ae6c3363704db8bedc2cc180252",
         "subject_column": "image",
         "subject_key": "Monk",
         "subject_table": "entity_types",
         "sync_uuid": "0e8a518a-2f6b-40a5-8684-1992be875b4b",
-        "web_bytes": 10004,
+        "web_bytes": 13162,
         "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Monk_image.webp",
-          "sha256": "e39962521d16e4ed57dcf11e73a86f4242242c3a5bab0cab1ecacbbf55c060a5"
+          "sha256": "2296474cc138c6fd501be89f0977e6aadddf36f90daf44edd653611191fd9ec5"
         },
         "web_sprite": null,
-        "web_width": 166
+        "web_width": 124
       },
       {
         "active": true,
@@ -46179,19 +46179,19 @@
           "maxEdge": 256,
           "quality": 85
         },
-        "source_asset_sha256": "571d42a3822f5daf8f0604e173dc5b11dc53c608a0c0fbbc56853a89276ac288",
+        "source_asset_sha256": "f166692597b9302429f6900702354ec6bc37c9c98c432c9f240f0c4778db436e",
         "subject_column": "image",
         "subject_key": "Warrior",
         "subject_table": "entity_types",
         "sync_uuid": "5004b136-cc2d-4db1-85a5-bf666d3f121b",
-        "web_bytes": 16010,
+        "web_bytes": 14684,
         "web_height": 256,
         "web_key": {
           "file": "textures/web/entity_types_Warrior_image.webp",
-          "sha256": "7ff875c48c9dc8152646b25cd296a199f61a2779ea9e6a7e93168c1f3ff6e289"
+          "sha256": "805fbc62ec2c03152a4cf8c959394e6bde08149a412eb351c7a0fe020e647ab6"
         },
         "web_sprite": null,
-        "web_width": 243
+        "web_width": 167
       },
       {
         "active": true,
