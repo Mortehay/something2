@@ -60,7 +60,8 @@ async function requestForSubject(db, job, subject, reg) {
       phrase: forgePrompt.iconPhrase(job.subject_kind, {
         name: catalogSubjects.labelSubject(subject.name), phrase, written: phrase !== subject.basePrompt,
       }),
-      kind: forgePrompt.forgeKind(job.subject_kind, subject.row), corrections, avoid, seed,
+      kind: forgePrompt.forgeKind(job.subject_kind, subject.row),
+      pose: forgePrompt.iconPose(job.subject_kind, subject.row || {}, phrase), corrections, avoid, seed,
     });
   }
   return { purpose: 'art', ref: String(job.id), label: subject.name || subject.key, args, promptModel };

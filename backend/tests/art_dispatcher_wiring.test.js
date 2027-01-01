@@ -21,7 +21,7 @@ const TILE = { generationKind: 'tile' };
 
 test('an object is asked for as a cutout, with a numeric seed and the job as its reference', async () => {
   const req = await requestForSubject(dbWith(), job('item'), subject(), OBJECT);
-  assert.match(req.args.prompt, /a war axe, a fantasy weapon/);
+  assert.match(req.args.prompt, /^a battle axe, .*, the item alone/);
   assert.deepEqual([req.args.transparent, req.args.kind, req.args.seed], [true, 'icon', 12345]);
   assert.deepEqual([req.purpose, req.ref, req.label, req.promptModel], ['art', '9', 'War Axe', null]);
 });
